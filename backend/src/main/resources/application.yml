@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: flight-delay-insurance
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/flight_delay_insurance}
+    username: ${DB_USERNAME:flight_delay}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      initialization-fail-timeout: -1
+
+server:
+  port: ${SERVER_PORT:8080}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true

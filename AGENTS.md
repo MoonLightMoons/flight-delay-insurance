@@ -5,7 +5,7 @@
 ## 沟通与工程
 
 - 使用中文沟通、编写项目文档和提交信息。遇到未确认的需求或技术细节，明确说明不确定之处。
-- 项目以 MySQL 为核心数据库，后端计划采用 Spring Boot 3 与 MyBatis-Plus。Java、MySQL、前端及中间件的具体版本以团队确认的构建文件和部署配置为准。
+- 项目以 MySQL 为核心数据库。后端采用 Java 21、Spring Boot 3.5、MyBatis-Plus 和 Maven，位于 `backend/`；前端采用 Vue 3、TypeScript、Vite、Vue Router 和 npm，位于 `frontend/`。具体依赖版本以构建文件和锁文件为准。
 - 按航班运控、保险投保、自动理赔、资金清算、查询与精算分析划分业务模块，保持各模块职责清晰，并统一核心关联标识、数据类型和业务状态。
 - 业务需求、ER 图、接口契约和数据库设计等共享文档放在 `docs/`，数据库建表、索引、统计和实验 SQL 放在 `sql/`，数据获取、清洗和导入脚本放在 `scripts/`。
 - 修改业务规则、表结构或接口时，同步维护对应的 SQL、设计文档以及必要的验证用例。
@@ -45,7 +45,7 @@
 
 ## 自检
 
-- 后端代码变更执行项目对应的构建及测试命令（Maven 工程优先使用 Maven Wrapper 或 `mvn test`，交付前执行 `mvn clean verify`）。
-- 前端代码变更使用仓库实际配置的包管理器执行构建及检查。
+- 后端代码变更在 `backend/` 使用 Maven Wrapper 执行测试，Windows 使用 `.\mvnw.cmd test`，交付前执行 `.\mvnw.cmd clean verify`。
+- 前端代码变更在 `frontend/` 执行 `npm ci` 和 `npm run build`，验证 TypeScript 类型与生产构建。
 - SQL 和数据脚本变更在项目 MySQL 环境中验证建表、导入、业务查询及相关约束或事务行为，避免依赖未提交的本地数据和配置。
 - 文档变更检查相关路径、接口、表结构、业务流程及技术证据是否一致。尚不具备测试条件时，说明未执行的检查项及原因。
