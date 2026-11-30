@@ -1,0 +1,29 @@
+# IDE / editor
+.idea/
+.vscode/
+*.iml
+
+# Java / Maven / Gradle
+target/
+build/
+.gradle/
+*.class
+
+# Frontend
+node_modules/
+dist/
+
+# Python
+__pycache__/
+.venv/
+*.py[cod]
+
+# Local configuration and runtime outputs
+.env
+.env.*
+!.env.example
+*.log
+
+# Large local datasets
+/data/raw/
+/data/processed/
