@@ -1,0 +1,367 @@
+# S1-01 公共架构与跨模块接口设计
+
+- 负责人：hjy（公共架构、查询与精算分析）
+- 版本：v0.1（第一阶段启动对齐稿）
+- 范围：五大业务模块共享的数据契约、模块依赖、接口和全局 ER 图
+- 依据：[项目 README](../../README.md)、[模块与接口开发约定](../README.md)、[第一阶段计划](../plans/01-data-and-design.md)
+
+本稿供各模块负责人并行设计使用。2026-12-03 检查仓库及远端分支时，仅有公共工程骨架，四个业务模块的详细设计和 DDL 尚待汇总。本稿中的表名、枚举及新增接口均为 S1-01 提出的初版契约。第 2 天逐项复核并记录各模块确认结果后定稿。
+
+## 1. 开发环境与系统架构
+
+Java 21、Spring Boot 3.5、MyBatis-Plus 后端采用模块化单体。Vue 3、TypeScript 和 Vue Router 前端按 feature 组织。所有业务 HTTP 请求经过 `/api`；开发环境由 Vite 转发。在服务层划分交易与只读数据源，事务跨模块调用采用本地 service 方法。
+
+```mermaid
+flowchart LR
+    UI["Vue 3 · 总览及五个业务模块"] --> API["Spring Boot /api"]
+    API --> F["flight 航班运控"]
+    API --> P["policy 保险投保"]
+    API --> C["claim 理赔与申诉"]
+    API --> M["finance 资金清算"]
+    API --> A["analytics 查询与精算"]
+    F --> DB[("MySQL 主库")]
+    P --> DB
+    C --> DB
+    M --> DB
+    A -->|强一致航班详情| DB
+    DB -->|binlog 复制| R[("MySQL 从库")]
+    A -->|历史统计和受限查询| R
+    A <-->|结构化工具调用| L["大模型服务"]
+```
+
+- 主库负责交易、状态更新及写后立即读取。普通航班列表与历史统计读取从库，显式区分实时详情与历史分析；Agent 固定使用单独的从库只读数据源。复制不可用时历史分析返回服务不可用，交易主库不承担 Agent 查询。
+- MySQL 主从实例均由 WSLC 管理，数据库初始化、DDL、导入和实测通过 `wslc exec` 执行，数据存储使用持久化卷。目标 MySQL 版本、连接信息、账户权限及主从部署由 S1-05 统一确认。
+- 各模块依照后端 `com.flightdelayinsurance.module.<module>` 和前端 `src/features/<module>` 目录组织。公共响应及业务异常沿用 `common/api`、`common/exception`。不能跨模块直接修改其他模块拥有的 Mapper 数据，必要的状态变更由所属服务协调。
+
+### 1.1 启动与环境对齐
+
+| 项目 | 约定 |
+| --- | --- |
+| JDK | 21；用 `java -version` 和在 `backend/` 执行 `.\mvnw.cmd -v` 检查实际使用的 JDK |
+| Node.js / npm | 20.19 系列或 >=22.12（以 `frontend/package.json` 的 engines 为准）；使用锁文件执行 `npm ci` |
+| 后端 | 在 `backend/` 执行 `.\mvnw.cmd test` 和 `.\mvnw.cmd spring-boot:run`，默认 8080 |
+| 前端 | 在 `frontend/` 执行 `npm ci`、`npm run build`、`npm run dev`，默认 5173 |
+| 配置 | `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`SERVER_PORT`、`API_PROXY_TARGET` 沿用 README；实际凭据由环境变量注入 |
+| 连接验证 | 后端 `GET http://localhost:8080/api/health`；前端代理 `GET http://localhost:5173/api/health` |
+
+本机验证见第 7 节。若组员无法构建，先检查 `JAVA_HOME`、`PATH`、JDK/Node 版本和当前工作目录，依赖下载失败时查看 Maven Wrapper 与 npm 的网络/代理配置。端口被占用则修改 `SERVER_PORT`，同步设置 `API_PROXY_TARGET`，按 Vite 实际输出地址访问。健康检查正常但业务接口无法访问数据库时，检查 WSLC 实例状态、数据库账户和 JDBC 配置。当前骨架允许无数据库启动，健康检查只表示应用进程可用。
+
+## 2. 公共数据契约
+
+### 2.1 核心关联标识
+
+数据库内部主键与关联标识统一使用有符号 `BIGINT`，取正整数；Java 使用 `Long`，API JSON 使用十进制字符串（例如 `"10001"`），TypeScript 使用 `string`，避免超过 JS 安全整数范围时丢失精度。所有标识由所属模块生成，通常采用数据库自增主键；客户端、其他模块和导入程序不得自行重编号或复用已分配 ID。业务单号另设唯一字段。
+
+| 字段 | 所属模块 / 主实体 | 业务含义与跨模块关联 |
+| --- | --- | --- |
+| `flight_id` | flight / `flight_identity` | 单次具体航班实例的全局标识；保单、运控日志、航班明细与归因记录均以它关联 |
+| `passenger_id` | policy / `passenger` | 旅客唯一标识；保单、钱包引用。理赔与申诉通过保单获取旅客 |
+| `product_id` | policy / `insurance_product` | 模拟产品标识，保单引用并保存生效条款快照 |
+| `policy_id` | policy / `insurance_policy` | 一次投保签发的保单标识；理赔及保费流水关联 |
+| `claim_id` | claim / `insurance_claim` | 单份保单唯一理赔案件；申诉和赔付流水关联 |
+| `appeal_id` | claim / `claim_appeal` | 单次申诉记录，可对同一案件记录多次申请及结果 |
+| `wallet_id` | finance / `passenger_wallet` | 旅客电子钱包标识，每位旅客最多一个钱包 |
+| `reserve_id` | finance / `insurance_reserve` | 保司准备金池标识；资金记录及产品所属结算池关联 |
+| `transaction_id` | finance / `fund_transaction` | 单次资金流水的标识；与保费/理赔业务标识建立幂等关系 |
+| `carrier_id`、`airport_id`、`aircraft_id` | flight / 基础资料 | 内部标识，BTS 原始航司/机场代码、飞机尾号作为独立业务字段保留 |
+
+核心表引用关系优先使用数据库 FK、`NOT NULL`、`UNIQUE`、`CHECK`；业务主键/外键双方类型一致。历史记录及已签发保单使用停用/终态管理，受引用的基础数据禁止物理删除，外键采用限制删除。
+
+### 2.2 千万级航班分区与全局引用
+
+MySQL InnoDB 分区表不支持外键或作为外键被引用，且分区列须包含于每个唯一键内。参考 MySQL 8.4 官方手册 [分区与存储引擎限制](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-storage-engines.html) 和 [分区键与唯一键规则](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-partitioning-keys-unique-keys.html)。以下为待 S1-02、S1-05 在目标版本实测确认的方案。
+
+- `flight_identity` 为非分区 InnoDB 标识表，`flight_id BIGINT PRIMARY KEY`，同时保存不可变 `flight_date DATE`。自然键候选为 `(data_source, flight_date, carrier_id, flight_number, origin_airport_id, destination_airport_id, scheduled_departure_local)`，上述自然键字段均须非空，无法确认自然键的记录进入清洗待核查队列，使用唯一约束避免重复导入。BTS 重复与冲突样本需按原始字段核对，不能直接覆盖不同航班。
+- `flight_schedule` 为事实主表，按 `flight_date` 使用 `RANGE COLUMNS` 月度分区，主键 `(flight_date, flight_id)`，包含机场、航司、时刻、状态和到达/出发延误等字段。所有其他唯一键必须含 `flight_date`。数据来源、日期及航司/机场标识等重复字段用于分区裁剪及索引检索；它们与标识表的值须强一致。
+- 新建与导入在同一事务内取得或插入标识记录，按其确定的日期写入唯一航班明细；重试按自然键复用 ID。日期修正须由运控服务检查引用后同步变更，日常更新不得改变自然键或路由日期。导入批次核对标识与明细一一对应、航司/机场合法，以及同一 `flight_id` 不跨日期重现；异常进入待核查记录。
+- 保单等非分区业务表以 `flight_id` 外键引用 `flight_identity`；读取明细用标识表的 `flight_date` + `flight_id` 定位分区表，避免按 ID 扫描全分区。分区事实表中的关联由写入服务、同事务导入与定期一致性核验实现。
+- 航班归因表 `flight_delay_cause` 使用 `flight_id` 主键并外键引用标识表，每个航班最多一条归因记录（五类分钟值），分析使用一对零或一连接，避免航班计数膨胀。航班主表的 `COUNT(*)` 用于千万级真实数据验收，模拟航班另按来源区分；实际 BTS 记录数以来源过滤核验。
+
+### 2.3 字段与时间约定
+
+| 数据类别 | MySQL / Java | API 及业务规则 |
+| --- | --- | --- |
+| 金额、余额、保费、赔付 | `DECIMAL(19,2)` / `BigDecimal` | JSON 定点字符串，如 `"128.50"`；同一结算业务使用同一币种，初版模拟产品 CNY，币种 `CHAR(3)`；金额非负，以明确的账务方向表示收支；禁止浮点金额计算 |
+| 航班业务日期 | `DATE` / `LocalDate` | `YYYY-MM-DD`，按始发机场当地计划出发日（BTS `FlightDate`）；查询按此分区日期筛选 |
+| 航班与系统时刻 | `DATETIME(3)` / `Instant` | 可确定的绝对时间以 UTC 存储，接口用 ISO 8601 UTC（如 `2025-03-01T12:30:00Z`），同时保留必要的来源地本地时间与机场 IANA 时区 |
+| 创建/更新/业务发生时间 | `created_at`、`updated_at`、`occurred_at` | 数据库会话与应用统一 UTC。历史导入时间与航班发生时间分别表达；发生时间未知允许 NULL |
+| 延误、归因时长 | `INT` / `Integer` | 分钟整数；`arrival_delay_minutes` 保留提前到达负数，五类归因分钟数 >=0；缺失为 `null`，取消/备降不填造延误 |
+| 状态、来源 | `VARCHAR(32)` / Enum | JSON 使用大写英文枚举；数据库 CHECK 或服务验证合法值。航班来源 `BTS` / `SIMULATED`；模拟数据与历史真实统计区分 |
+| 比率与计数 | `DECIMAL` / `BigDecimal`；`BIGINT` / `Long` | 航班类比率范围 0–1（结算赔付比可超过 1），统计响应保留四位小数，空分母为 null；计数为 JSON 数字（服务校验安全整数范围），前端格式化百分比 |
+
+BTS 原始 HHMM 属于当地钟表时刻。跨午夜、时区、夏令时和 `2400` 由 S1-02 按原始字段与机场时区清洗，无法可靠转换的绝对时刻置空并保留来源信息；历史到达延误优先使用 BTS `ArrDelay`，不得直接用两个当地 HHMM 相减。
+
+数据库字段统一小写 snake_case，Java/TypeScript/JSON 统一 lowerCamelCase，例如 `flight_id` → `flightId`；名称与单位须显式，如 `arrivalDelayMinutes`、`premiumAmount`。字符集采用 utf8mb4，所有数据库表采用 InnoDB。旅客隐私字段仅按本人或具备权限的业务角色查询，分析工具只使用非识别性字段及聚合。
+
+### 2.4 公共状态枚举与流转
+
+以下为跨模块依赖使用的最小状态集合。各模块可补充内部细分状态，涉及其他模块的值需先协调。
+
+| 实体 / 字段 | 枚举值 | 流转及约束 |
+| --- | --- | --- |
+| 航班 / `status` | `SCHEDULED`, `DEPARTED`, `ARRIVED`, `CANCELLED`, `DIVERTED` | SCHEDULED → DEPARTED → ARRIVED，或取消/备降终态；历史导入允许直接标记终态。状态修正必须留日志 |
+| 航班 / `delay_status` | `UNKNOWN`, `ON_TIME`, `DELAYED` | 与生命周期分别表达；完成且已知到达延误时 <15 分钟为 ON_TIME，>=15 为 DELAYED；取消/备降及缺失实际数据为 UNKNOWN。实时预计延误另字段 |
+| 产品 / `status` | `DRAFT`, `ACTIVE`, `INACTIVE` | 仅 ACTIVE 接受新投保；下架不影响已签发保单快照 |
+| 保单 / `status` | `PENDING`, `ACTIVE`, `EXPIRED`, `CANCELLED` | 投保验证与保费结算成功后 ACTIVE。失效时间按快照；判定理赔资格按事件发生时的生效区间，不能因异步处理时已过期而遗漏 |
+| 理赔 / `status` | `PENDING`, `APPROVED`, `REJECTED`, `PAID` | PENDING → APPROVED/REJECTED；申诉审核可使 REJECTED 返回 PENDING；资金清算成功后 APPROVED → PAID，PAID 禁止重复结算 |
+| 申诉 / `status` | `SUBMITTED`, `REVIEWING`, `ACCEPTED`, `REJECTED` | SUBMITTED → REVIEWING → ACCEPTED/REJECTED；已结束申诉保留审计历史 |
+| 资金流水 / `business_type` | `PREMIUM`, `PAYOUT` | 保费与赔付流水为已提交交易，采用追加记录；账户视角的 `direction` API 字段采用 `IN` / `OUT`，由业务类型和账户侧推导 |
+
+分析使用 15 分钟统计阈值，保险赔付使用保单快照内独立的阈值、取消条件及免责规则。例如 15 分钟迟到不必然符合 120 分钟赔付档。航班状态变更事件应包含 `flightId`、`eventId`、`version`、`status`、`arrivalDelayMinutes`、`occurredAt` 及归因信息；是否满足最终触发条件由 claim 模块判断。
+
+## 3. 全局 ER 图初稿
+
+图中关系表达业务基数；除分区事实表相关逻辑关系外，非分区表按第 2 节规划外键。以下 15 张候选表涵盖五大模块的核心业务数据，尚待各模块提交 DDL 后逐项复核。analytics 复用事实主表及聚合查询，不独立复制交易主数据。
+
+```mermaid
+erDiagram
+    CARRIER ||--o{ FLIGHT_IDENTITY : operates
+    AIRPORT ||--o{ FLIGHT_IDENTITY : origin
+    AIRPORT ||--o{ FLIGHT_IDENTITY : destination
+    FLIGHT_IDENTITY ||..|| FLIGHT_SCHEDULE : "logical one-to-one"
+    AIRCRAFT o|..o{ FLIGHT_SCHEDULE : "logical assigned"
+    FLIGHT_IDENTITY ||--o| FLIGHT_DELAY_CAUSE : has
+    FLIGHT_IDENTITY ||--o{ FLIGHT_OPERATION_LOG : changes
+    FLIGHT_IDENTITY ||--o{ INSURANCE_POLICY : insured
+    PASSENGER ||--o{ INSURANCE_POLICY : buys
+    INSURANCE_PRODUCT ||--o{ INSURANCE_POLICY : version_snapshot
+    INSURANCE_POLICY ||--o| INSURANCE_CLAIM : triggers
+    INSURANCE_CLAIM ||--o{ CLAIM_APPEAL : appealed
+    PASSENGER ||--o| PASSENGER_WALLET : owns
+    INSURANCE_RESERVE ||--o{ INSURANCE_PRODUCT : funds
+    INSURANCE_RESERVE ||--o{ INSURANCE_POLICY : locked_reserve
+    INSURANCE_RESERVE ||--o{ FUND_TRANSACTION : posts
+    PASSENGER_WALLET ||--o{ FUND_TRANSACTION : posts
+    INSURANCE_POLICY ||--o{ FUND_TRANSACTION : settlement
+    INSURANCE_CLAIM o|--o| FUND_TRANSACTION : payout
+
+    CARRIER {
+        bigint carrier_id PK
+        string bts_carrier_code
+    }
+    AIRPORT {
+        bigint airport_id PK
+        string airport_code
+        string time_zone
+    }
+    AIRCRAFT {
+        bigint aircraft_id PK
+        string tail_number
+    }
+    FLIGHT_IDENTITY {
+        bigint flight_id PK
+        date flight_date
+        bigint carrier_id FK
+        bigint origin_airport_id FK
+        bigint destination_airport_id FK
+        string data_source
+        string flight_number
+        datetime scheduled_departure_local
+    }
+    FLIGHT_SCHEDULE {
+        date flight_date PK
+        bigint flight_id PK
+        bigint carrier_id
+        bigint origin_airport_id
+        bigint destination_airport_id
+        bigint aircraft_id
+        string status
+        int arrival_delay_minutes
+        string data_source
+        string delay_status
+    }
+    FLIGHT_DELAY_CAUSE {
+        bigint flight_id PK, FK
+        int carrier_delay_minutes
+        int weather_delay_minutes
+        int nas_delay_minutes
+        int security_delay_minutes
+        int late_aircraft_delay_minutes
+    }
+    FLIGHT_OPERATION_LOG {
+        bigint event_id PK
+        bigint flight_id FK
+        bigint version
+        datetime occurred_at
+    }
+    PASSENGER {
+        bigint passenger_id PK
+    }
+    INSURANCE_PRODUCT {
+        bigint product_id PK
+        bigint reserve_id FK
+        decimal premium_amount
+        string status
+    }
+    INSURANCE_POLICY {
+        bigint policy_id PK
+        bigint passenger_id FK
+        bigint flight_id FK
+        bigint product_id FK
+        bigint reserve_id FK
+        json terms_snapshot
+        decimal premium_amount
+        string status
+    }
+    INSURANCE_CLAIM {
+        bigint claim_id PK
+        bigint policy_id FK, UK
+        decimal payout_amount
+        string status
+    }
+    CLAIM_APPEAL {
+        bigint appeal_id PK
+        bigint claim_id FK
+        string status
+    }
+    PASSENGER_WALLET {
+        bigint wallet_id PK
+        bigint passenger_id FK, UK
+        decimal balance_amount
+        string currency
+    }
+    INSURANCE_RESERVE {
+        bigint reserve_id PK
+        decimal balance_amount
+        string currency
+    }
+    FUND_TRANSACTION {
+        bigint transaction_id PK
+        bigint reserve_id FK
+        bigint wallet_id FK
+        bigint policy_id FK
+        bigint claim_id FK
+        string business_type
+        string currency
+        decimal amount
+        datetime occurred_at
+    }
+```
+
+| 模块 | 表与重要约束 |
+| --- | --- |
+| flight（7 张） | `carrier`、`airport`、`aircraft`、`flight_identity`、`flight_schedule`、`flight_delay_cause`、`flight_operation_log`；自然键去重，`(flight_id, version)` 日志唯一，调度明细与标识 1:1 |
+| policy（3 张） | `passenger`、`insurance_product`、`insurance_policy`；`UNIQUE(passenger_id, flight_id)`，产品保留条款版本，保单以 `reserve_id` 保存投保时的准备金归属，快照保存金额、币种、延误阈值、免责及赔付规则 |
+| claim（2 张） | `insurance_claim`、`claim_appeal`；`UNIQUE(policy_id)`，同一案件记录多次历史申诉，限制同一案件同时存在一条未结束的申诉；首个争议申诉可由保单生成待审核案件 |
+| finance（3 张） | `insurance_reserve`、`passenger_wallet`、`fund_transaction`；旅客钱包唯一，余额非负。每笔保费/赔付有且仅有一条结算流水，使用 `UNIQUE(business_type, policy_id)` 保证单次同类业务防重，赔付同时关联唯一 `claim_id`，保费的 `claim_id` 为 NULL；校验案件对应保单、钱包与准备金归属 |
+
+共 15 张候选表（含 1 张航班全局标识表），符合至少 10 张核心业务表的数量要求。理赔、申诉通过保单追溯旅客和航班；资金流水的 `policy_id` 与赔付的 `claim_id` 均用于账务溯源，必须在事务内核验一致；准备金及钱包的币种与保单快照一致。流水展示双方账户、一笔精确金额、业务类型（PREMIUM 为钱包至准备金，PAYOUT 为准备金至钱包），按账户视角推导 IN/OUT；双边余额对账使用同一业务流水。
+
+建议 DDL 执行顺序：先创建航司、机场、飞机、旅客及准备金表；再创建航班标识、航班明细、归因、运控日志、保险产品和钱包；最后创建保单、理赔、申诉及资金流水，确保跨模块外键目标已存在。各模块脚本中注明依赖，S1-05 汇总后统一执行。
+
+## 4. 模块依赖与事务边界
+
+| 调用方 → 提供方 | 依赖契约 |
+| --- | --- |
+| policy → flight | 按 `flightId` 读取强一致航班详情、校验可投保计划航班，取得 `flightDate`；BTS 已完成历史记录用于精算分析，模拟计划航班用于业务演示 |
+| policy → finance | 同一主库事务内校验钱包余额、扣保费、准备金入账、登记唯一流水、更新保单生效 |
+| flight → claim | 运控更新航班事实、版本、归因与运控日志同事务提交；提交后通知理赔，允许失败重试，由日志事件作为待处理依据 |
+| claim → policy | 读取生效保单与条款快照，按事件发生时间、终态及赔付规则判定，以 `policy_id` 唯一键生成/复用案件 |
+| claim → finance | 同一主库事务内条件锁定 APPROVED 理赔、扣准备金、增加钱包余额、登记幂等流水、将理赔置为 PAID |
+| analytics → flight / policy / claim / finance | 按授权读取航班和聚合业务事实，使用明确定义的统计粒度，避免连接造成重复计数。具体查询见 [精算分析设计](analytics.md) |
+
+交易写入统一事务边界，重复请求先识别幂等业务键并按原结果返回，业务状态不允许时返回冲突。保费或赔付任一步失败整体回滚，包括流水与状态；余额更新应采用原子条件更新（余额充足）并检查影响行数。保单/理赔、准备金、钱包按统一顺序获取所需行锁（业务记录 → 准备金 → 钱包；同类别多个记录按 ID 升序），遇到死锁由服务在整个事务边界有限重试。运控日志事件收到重复或旧版本时，claim 以最新事实、事件版本及案件唯一键进行判定，不能生成第二笔赔付。具体实现和失败恢复由 S1-03、S1-04、S1-05 联合评审。
+
+## 5. 公共 RESTful 接口契约
+
+### 5.1 路径及资源职责
+
+现有健康接口为 `GET /api/health`。以下业务端点为阶段一初版命名约定，详细字段由对应设计补齐。使用复数、名词资源，小写 kebab-case；业务操作以资源或子资源体现。
+
+| 模块 | 方法 / 路径 | 主要语义 |
+| --- | --- | --- |
+| flight / analytics 查询 | GET `/api/flights`、GET `/api/flights/{flightId}` | 航班检索与详情，列表由 S1-01 负责查询，详情与信息口径由 S1-02 共同维护 |
+| flight | POST `/api/flights`、PATCH `/api/flights/{flightId}/operations` | 创建模拟航班、提交运控变更（携带当前 version） |
+| flight | GET `/api/carriers`、GET `/api/airports`、GET `/api/aircraft`、GET `/api/flights/{flightId}/operations` | 基础筛选项、运控日志 |
+| policy | GET/POST `/api/insurance-products`、PATCH `/api/insurance-products/{productId}` | 产品列表、创建及更新状态 |
+| policy | GET/POST `/api/policies`、GET `/api/policies/{policyId}` | 投保下单、保单列表及详情 |
+| claim | GET `/api/claims`、GET `/api/claims/{claimId}`、POST `/api/claims/{claimId}/appeals` | 理赔查询及申诉提交 |
+| claim | GET `/api/appeals`、PATCH `/api/appeals/{appealId}` | 申诉列表及审核状态变更 |
+| finance | GET `/api/wallets/{walletId}`、GET `/api/reserves`、GET `/api/fund-transactions` | 钱包、准备金、资金流水 |
+| finance | GET `/api/finance/reconciliation` | 按日期、账户查看对账结果；结算写入由主库内部服务调用 |
+| analytics | GET `/api/analytics/on-time-rates`、GET `/api/analytics/route-delay-rates`、GET `/api/analytics/delay-causes`、GET `/api/analytics/severe-weather-routes` | 历史准点率、航线延误率、归因与严重天气排名 |
+| analytics | GET `/api/analytics/route-risk`、GET `/api/analytics/settlement-ratios`、POST `/api/analytics/agent/queries` | 风险指标、资金精算及自然语言分析 |
+
+同一业务资源禁止多个模块重复定义相同 HTTP 路径。航班筛选、统计与 Agent 复用 analytics 服务的查询口径；投保、理赔读取所属模块服务。通过所属角色与资源归属做后端授权，身份从认证上下文取值，旅客不可通过传入他人 passengerId 访问其钱包或保单。当前骨架未实现认证与授权，详细实现留待编码阶段。
+
+### 5.2 请求、分页与响应
+
+- JSON 采用 UTF-8，`Content-Type: application/json`。GET 过滤参数用 camelCase，时间区间统一 `dateFrom`（包含）与 `dateTo`（排除），例如 2025-01-01 至 2025-02-01 表示 1 月整月。筛选参数可组合，明确参数类型校验、必填及范围。
+- 通用列表参数 `page=1`、`pageSize=20`，页码从 1 开始，`pageSize` 范围 1–100。排序参数 `sortBy`（服务端允许的字段）与 `sortOrder=asc|desc`，同值以业务主键补充稳定排序；越界参数返回 400。
+- 航班千万级列表额外提供游标分页，传 `cursor`、`pageSize`，游标为服务端签名或可复核的、不透明的上一页排序键与筛选条件；与 page 模式互斥。深分页优先使用游标，详见 [analytics.md](analytics.md)。游标模式不要求每次执行全量 COUNT。
+- 创建保单、提交申诉等可重试的写请求携带 `Idempotency-Key`（客户端生成 UUID）。所属业务记录保存该请求标识与必要的请求摘要，在调用人和资源范围内唯一；同一键、同一请求返回原结果，同一键、不同内容返回 409。业务唯一约束仍用于防止不同请求键造成重复投保和重复赔付。
+- 普通 GET/POST/PATCH 返回 200 并携带 `ApiResponse<T>`；无业务数据可以返回 `data: null`。创建成功可采用 201，仍使用同一成功体。列表空结果返回 `items: []`。
+
+列表响应示例（普通分页）：
+
+```json
+{
+  "code": 0,
+  "message": "OK",
+  "data": {
+    "items": [{ "policyId": "90001", "flightId": "10001", "status": "ACTIVE", "premiumAmount": "30.00" }],
+    "page": 1,
+    "pageSize": 20,
+    "total": 1
+  }
+}
+```
+
+游标响应使用 `items`、`pageSize`、`hasMore`、`nextCursor`（末页为 null）。历史分析响应附带数据范围、统计口径版本及 `dataAsOf`（来源批次/从库可见数据的水位时间；未知为 null，明确说明）。
+
+### 5.3 错误处理
+
+沿用已实现的 `ApiResponse<T>(code, message, data)`，成功业务码 0，失败码等于 HTTP 状态码、`data: null`。业务异常由 `BusinessException(HttpStatus, message)` 和 `ApiExceptionHandler` 处理。未来编码时应补足通用运行时异常的统一处理，以及认证模块的标准错误返回；记录服务器诊断日志，客户端仅获可读错误。
+
+| HTTP / code | 使用场景 |
+| --- | --- |
+| 400 | 请求字段、查询时间范围、分页、状态枚举或 JSON 格式错误 |
+| 401 / 403 | 未认证 / 无资源操作权限或超出 Agent 工具授权 |
+| 404 | ID 对应资源不存在 |
+| 409 | 重复投保、余额不足、状态冲突或航班更新版本不匹配；同一幂等请求重试返回已有结果 |
+| 429 | 查询或模型调用频率超过上限 |
+| 500 | 未知内部异常，返回通用消息 |
+| 503 / 504 | 从库或模型服务不可用 / 查询或上游调用超时 |
+
+例如重复投保返回 HTTP 409：
+
+```json
+{ "code": 409, "message": "该旅客已购买此航班的航延险", "data": null }
+```
+
+前端继续使用 `src/api/http.ts` 调用，业务路径传入 `/flights` 等，公共封装负责拼接 `/api`。错误文案优先展示后端 message，主动重试交易时沿用同一业务幂等键。
+
+## 6. 启动对齐与第 2 天汇总清单
+
+第一天以本稿第 2–5 节作为协作议题。下面记录从阶段任务计划核查的依赖和拟定解决方式；待收到各负责人设计后，再按实际表字段、FK、唯一键、接口和枚举逐项确认。
+
+| 待核对设计/负责人 | 必须核对的内容 | 初版解决方式 | 当前状态 |
+| --- | --- | --- | --- |
+| `flight.md`、`flight.sql`（S1-02 / tyj） | 航班唯一粒度、`flight_id`、日期分区、机场/航司标识、BTS 清洗、状态与五类归因 | 全局标识表＋分区明细；统一到达延误与有效样本口径 | 待负责人确认自然键及 DDL |
+| `policy.md`、`policy.sql`（S1-03 / hjw） | 旅客/产品/保单 ID、重复投保唯一键、保单状态、条款与保费 | FK 引用航班标识；快照包含准备金归属及赔付规则；保费事务 | 待设计/联审 |
+| `claim.md`、`claim.sql`（S1-04 / zcx） | `claim_id`、保单关系、触发事件、申诉状态、幂等唯一键 | 每保单最多一理赔；通过保单追溯旅客与航班；结算后 PAID | 待设计/联审 |
+| `finance.md`、`finance.sql`（S1-05 / hgj） | 钱包/准备金/流水 ID、金额币种、业务唯一键、锁顺序、主从账户 | DECIMAL 精确核算；统一双边结算流水；主库事务与从库 Agent 账号 | 待设计/联审 |
+| `analytics.md`（S1-01 / hjy） | 与公共契约一致的过滤条件、状态、数据粒度、统计输出及查询工具 | 公共 ID 字符串、日期半开区间、15 分钟到达延误标准、授权从库聚合 | 初稿已编写 |
+
+第二天执行以下检查：
+
+- [ ] 收集其他四个模块 `docs/design/` 下的设计与 `sql/schema/` 下的 DDL，核对核心 ID 的 SQL、Java、API 类型。
+- [ ] 逐个核对 FK/逻辑关联、自然键及基数，运行 WSLC 内目标 MySQL 的建表与约束验证；确认日期分区明细能按全局 ID 正确定位。
+- [ ] 查找重复字段（旅客/航班关联、状态、金额、版本）及可能不一致之处，明确权威来源和必要快照；修订 ER 图为实际设计和实际表数。
+- [ ] 核对各接口路径、必填入参、分页字段、响应和错误码，确认前端可并行联调。
+- [ ] 联审投保/赔付事务、日志事件重试、金额/币种与幂等性；从库范围与 Agent 工具逐项授权。
+- [ ] 将已确认项、改动内容、负责人、未决事项写入本表，安排至少一名组员复现启动。完成后更新 S1-01 认领状态。
+
+## 7. 工程基线实测（2026-12-03）
+
+| 检查 | 结果 |
+| --- | --- |
+| Java / Node / npm | OpenJDK 21.0.11、Node v24.2.0、npm 11.19.1，满足项目构建要求 |
+| `.\mvnw.cmd test`（backend 目录） | BUILD SUCCESS，2 项测试通过，0 失败 / 0 错误；覆盖健康检查和未知 API 标准错误响应 |
+| `npm ci && npm run build`（frontend 目录） | 安装 54 个包，TypeScript 类型检查、Vite 构建通过；npm 提示 esbuild 安装脚本授权，当前构建成功 |
+| 后端启动 | Spring Boot 3.5.16 在 8080 启动；直接健康检查返回 HTTP 200，code=0、data.status=UP |
+| 前端启动 | Vite 7.3.8 在 5173 启动，经 /api 代理健康检查返回同样结果 |
+| 页面渲染 | 在本地浏览器从工作台逐一点击五个导航链接，`/` 工作台、`/flights` 航班运控、`/policies` 保险投保、`/claims` 理赔管理、`/finance` 资金清算、`/analytics` 精算分析均实际渲染对应标题并显示“后端在线”；五个业务页面均显示现有“模块待开发”占位内容 |
+| WSLC 环境 | `wsl --version` 显示 3.0.5.0，`wslc --help` 正常；本次工程骨架健康检查不要求连接 MySQL。实际数据库连接、分区 DDL 与读写分离由后续模块设计实测核验 |
+
+目前单元测试提示 Mockito 动态 agent 与尚未定义业务 Mapper 的警告，构建成功。六个页面的基础可访问性与健康检查属于工程骨架验证，业务接口和跨模块数据库约束将在模块开发后联调。组员环境复现、设计确认与第 2 天汇总仍待进行。
