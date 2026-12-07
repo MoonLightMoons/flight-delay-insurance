@@ -19,18 +19,18 @@ flowchart LR
     API --> C["claim 理赔与申诉"]
     API --> M["finance 资金清算"]
     API --> A["analytics 查询与精算"]
-    F --> DB[("MySQL 主库")]
+    F --> DB[("远端 MySQL 主库")]
     P --> DB
     C --> DB
     M --> DB
     A -->|强一致航班详情| DB
-    DB -->|binlog 复制| R[("MySQL 从库")]
+    DB -->|binlog 复制| R[("远端 MySQL 从库")]
     A -->|历史统计和受限查询| R
     A <-->|结构化工具调用| L["大模型服务"]
 ```
 
 - 主库负责交易、状态更新及写后立即读取。普通航班列表与历史统计读取从库，显式区分实时详情与历史分析；Agent 固定使用单独的从库只读数据源。复制不可用时历史分析返回服务不可用，交易主库不承担 Agent 查询。
-- MySQL 主从实例均由 WSLC 管理，数据库初始化、DDL、导入和实测通过 `wslc exec` 执行，数据存储使用持久化卷。目标 MySQL 版本、连接信息、账户权限及主从部署由 S1-05 统一确认。
+- MySQL 使用团队指定的远端实例，前后端在成员本机运行。数据库初始化、DDL、导入和实测通过 MySQL 客户端、应用或团队认可的管理方式连接指定远端库执行。目标 MySQL 版本、主从部署、开发与测试库、连接信息及账户权限由 S1-05 统一确认。
 - 各模块依照后端 `com.flightdelayinsurance.module.<module>` 和前端 `src/features/<module>` 目录组织。公共响应及业务异常沿用 `common/api`、`common/exception`。不能跨模块直接修改其他模块拥有的 Mapper 数据，必要的状态变更由所属服务协调。
 
 ### 1.1 启动与环境对齐
@@ -41,10 +41,10 @@ flowchart LR
 | Node.js / npm | 20.19 系列或 >=22.12（以 `frontend/package.json` 的 engines 为准）；使用锁文件执行 `npm ci` |
 | 后端 | 在 `backend/` 执行 `.\mvnw.cmd test` 和 `.\mvnw.cmd spring-boot:run`，默认 8080 |
 | 前端 | 在 `frontend/` 执行 `npm ci`、`npm run build`、`npm run dev`，默认 5173 |
-| 配置 | `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`SERVER_PORT`、`API_PROXY_TARGET` 沿用 README；实际凭据由环境变量注入 |
+| 配置 | `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 配置为团队远端开发库；`SERVER_PORT`、`API_PROXY_TARGET` 沿用 README；实际凭据由环境变量注入 |
 | 连接验证 | 后端 `GET http://localhost:8080/api/health`；前端代理 `GET http://localhost:5173/api/health` |
 
-本机验证见第 7 节。若组员无法构建，先检查 `JAVA_HOME`、`PATH`、JDK/Node 版本和当前工作目录，依赖下载失败时查看 Maven Wrapper 与 npm 的网络/代理配置。端口被占用则修改 `SERVER_PORT`，同步设置 `API_PROXY_TARGET`，按 Vite 实际输出地址访问。健康检查正常但业务接口无法访问数据库时，检查 WSLC 实例状态、数据库账户和 JDBC 配置。当前骨架允许无数据库启动，健康检查只表示应用进程可用。
+本机验证见第 7 节。若组员无法构建，先检查 `JAVA_HOME`、`PATH`、JDK/Node 版本和当前工作目录，依赖下载失败时查看 Maven Wrapper 与 npm 的网络/代理配置。端口被占用则修改 `SERVER_PORT`，同步设置 `API_PROXY_TARGET`，按 Vite 实际输出地址访问。健康检查正常但业务接口无法访问数据库时，核对远端数据库地址、端口、网络连通性、账户权限和 JDBC 配置。当前骨架允许无数据库启动，健康检查只表示应用进程可用。
 
 ## 2. 公共数据契约
 
@@ -346,7 +346,7 @@ erDiagram
 第二天执行以下检查：
 
 - [ ] 收集其他四个模块 `docs/design/` 下的设计与 `sql/schema/` 下的 DDL，核对核心 ID 的 SQL、Java、API 类型。
-- [ ] 逐个核对 FK/逻辑关联、自然键及基数，运行 WSLC 内目标 MySQL 的建表与约束验证；确认日期分区明细能按全局 ID 正确定位。
+- [ ] 逐个核对 FK/逻辑关联、自然键及基数，连接团队指定的远端测试库执行建表与约束验证；确认日期分区明细能按全局 ID 正确定位。
 - [ ] 查找重复字段（旅客/航班关联、状态、金额、版本）及可能不一致之处，明确权威来源和必要快照；修订 ER 图为实际设计和实际表数。
 - [ ] 核对各接口路径、必填入参、分页字段、响应和错误码，确认前端可并行联调。
 - [ ] 联审投保/赔付事务、日志事件重试、金额/币种与幂等性；从库范围与 Agent 工具逐项授权。
@@ -362,6 +362,6 @@ erDiagram
 | 后端启动 | Spring Boot 3.5.16 在 8080 启动；直接健康检查返回 HTTP 200，code=0、data.status=UP |
 | 前端启动 | Vite 7.3.8 在 5173 启动，经 /api 代理健康检查返回同样结果 |
 | 页面渲染 | 在本地浏览器从工作台逐一点击五个导航链接，`/` 工作台、`/flights` 航班运控、`/policies` 保险投保、`/claims` 理赔管理、`/finance` 资金清算、`/analytics` 精算分析均实际渲染对应标题并显示“后端在线”；五个业务页面均显示现有“模块待开发”占位内容 |
-| WSLC 环境 | `wsl --version` 显示 3.0.5.0，`wslc --help` 正常；本次工程骨架健康检查不要求连接 MySQL。实际数据库连接、分区 DDL 与读写分离由后续模块设计实测核验 |
+| 数据库连接 | 2026-12-03 的工程骨架健康检查未验证 MySQL 连接。2026-12-07 更新环境约定为远端 MySQL，实际连通性、分区 DDL 与读写分离待实测 |
 
 目前单元测试提示 Mockito 动态 agent 与尚未定义业务 Mapper 的警告，构建成功。六个页面的基础可访问性与健康检查属于工程骨架验证，业务接口和跨模块数据库约束将在模块开发后联调。组员环境复现、设计确认与第 2 天汇总仍待进行。
