@@ -42,3 +42,13 @@ SELECT ROW_COUNT() AS staged, @@warning_count AS warnings;
 暂存行数等于 `counts.csv` 的 `accepted` 且零警告时，再执行 `source sql/import/flight-bts-merge.sql`。该脚本开启事务并输出 `identified`、`facts` 和 `inconsistent_facts`。执行无错误、前两者等于暂存行数且不一致数为 0 时执行 `COMMIT`；有错误或数字不符时执行 `ROLLBACK` 并关闭该会话。相同月份重跑会复用已存在的标识与事实。每月导入和复核结束后关闭该会话，协调同一月份只由一个操作者导入。
 
 全部月份按 `flight_date` 和 `data_source='BTS'` 逐月对账。最终查询为 `SELECT COUNT(*) FROM flight_schedule WHERE data_source='BTS';`。 [MySQL LOCAL 数据加载](https://dev.mysql.com/doc/refman/8.0/en/load-data-local-security.html) · [样本实测](../docs/sql-evidence/flight-s1-02.md)
+
+### `local_infile` 关闭时的样本验证
+
+对同一份清洗 TSV 生成小样本暂存语句。普通 `INSERT` 只写入当前会话的 `flight_bts_stage` 临时表。
+
+```powershell
+python scripts/bts/stage_sql.py data/processed/bts-aligned-sample/2024-01.tsv data/processed/bts-aligned-sample/2024-01-stage.sql --limit 1000
+```
+
+在团队指定的隔离测试库用 SSL 连接。空测试库中的执行顺序为 `source sql/schema/flight.sql`、`source sql/import/flight-bts-stage.sql`、`source data/processed/bts-aligned-sample/2024-01-stage.sql`。确认执行无错误且 `SELECT COUNT(*) FROM flight_bts_stage;` 等于生成器输出的记录数，再执行同一合并脚本并核对后提交。该路径用于小样本验证，千万级导入仍按团队确定的批量方式执行。
