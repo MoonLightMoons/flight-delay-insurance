@@ -23,13 +23,15 @@ INSERT INTO carrier (bts_dot_id, bts_carrier_code, carrier_name)
 SELECT 19805, 'AA', 'American Airlines Inc.'
 WHERE NOT EXISTS (SELECT 1 FROM carrier WHERE bts_dot_id = 19805);
 
-INSERT INTO airport (bts_airport_id, airport_code, airport_name, time_zone)
-SELECT 10397, 'ATL', 'Hartsfield-Jackson Atlanta International', 'America/New_York'
-WHERE NOT EXISTS (SELECT 1 FROM airport WHERE bts_airport_id = 10397);
-
-INSERT INTO airport (bts_airport_id, airport_code, airport_name, time_zone)
-SELECT 13303, 'MIA', 'Miami International', 'America/New_York'
-WHERE NOT EXISTS (SELECT 1 FROM airport WHERE bts_airport_id = 13303);
+-- BTS 导入可能已建立机场记录。仅补齐缺失的名称和时区，保留已确认值和机场 ID。
+INSERT INTO airport (bts_airport_id, airport_code, airport_name, time_zone) VALUES
+    (10397, 'ATL', 'Hartsfield-Jackson Atlanta International', 'America/New_York'),
+    (13303, 'MIA', 'Miami International', 'America/New_York') AS fixture
+ON DUPLICATE KEY UPDATE
+    airport_name = CASE WHEN NULLIF(TRIM(airport.airport_name), '') IS NULL
+        THEN fixture.airport_name ELSE airport.airport_name END,
+    time_zone = CASE WHEN NULLIF(TRIM(airport.time_zone), '') IS NULL
+        THEN fixture.time_zone ELSE airport.time_zone END;
 
 CREATE TEMPORARY TABLE s102_policy_resolved ENGINE=InnoDB AS
 SELECT r.*, c.carrier_id, o.airport_id AS origin_airport_id,

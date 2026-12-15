@@ -64,3 +64,5 @@ python scripts/bts/stage_sql.py data/processed/bts-aligned-sample/2024-01.tsv da
 | `9903` | ATL → MIA | `CANCELLED` | 拒绝为已取消航班投保 |
 
 三个样例均标记 `SIMULATED`，默认使用 14 天后的日期。跨天重跑同一批时，先在会话中将 `@s102_fixture_date` 设为首次输出的日期。相同日期重跑会复用 ID，并保留已经发生的状态变更。联调样例无需先导入 BTS 历史数据。
+
+如果已经导入 BTS 历史数据，种子会补齐 ATL 和 MIA 缺失的名称及 IANA 时区，保留已有非空值。
