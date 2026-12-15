@@ -1,0 +1,99 @@
+package com.flightdelayinsurance.module.policy.service;
+
+import java.math.BigDecimal;
+import java.security.*;
+import java.time.*;
+import java.util.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flightdelayinsurance.common.exception.BusinessException;
+import com.flightdelayinsurance.module.policy.mapper.PolicyMapper;
+import org.springframework.http.HttpStatus;
+import org.springframework.context.annotation.Profile;
+import org.springframework.dao.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.*;
+import org.springframework.transaction.support.TransactionTemplate;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static com.flightdelayinsurance.module.policy.service.PolicyRule.*;
+
+@Service
+@Profile("policy-demo")
+public class PolicyService {
+    private final PolicyMapper dao;
+    private final PremiumPort finance;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+
+    public PolicyService(PolicyMapper dao, PremiumPort finance, ObjectMapper json, PlatformTransactionManager tm) {
+        this.dao=dao; this.finance=finance; this.json=json;
+        tx=new TransactionTemplate(tm);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        tx.setTimeout(6);
+    }
+    private String hash(long fid,long product) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest((fid+"|"+product).getBytes(UTF_8)));
+        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    public Map<String,Object> detail(long uid,long pid) {
+        var result=dao.detail(uid,pid);
+        if (result==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无此保单");
+        try { result.put("termsSnapshot",json.readTree(result.get("termsSnapshot").toString())); }
+        catch (JsonProcessingException e) { throw new IllegalStateException(e); }
+        return result;
+    }
+    public Map<String,Object> issue(long uid,long fid,long product,String key) {
+        for (int attempt=1; ;attempt++) {
+            try { return tx.execute(s -> issueOnce(uid,fid,product,key)); }
+            catch (DuplicateKeyException e) { throw conflict("同一旅客同一航班仅限一份保单"); }
+            catch (PessimisticLockingFailureException e) {
+                if (attempt>=3) throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"系统忙，请使用原请求号重试");
+            } catch (DataAccessException e) {
+                org.slf4j.LoggerFactory.getLogger(PolicyService.class).error("投保写入异常，事务已回滚",e);
+                throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR,"投保处理失败，请核实原请求结果");
+            }
+        }
+    }
+    private Map<String,Object> issueOnce(long uid,long fid,long product,String key) {
+        if (!"ACTIVE".equals(dao.lockPassenger(uid))) throw new BusinessException(HttpStatus.FORBIDDEN,"旅客未启用");
+        String digest=hash(fid,product);
+        var prior=dao.previous(uid,key);
+        if (prior!=null) {
+            if (!digest.equals(prior.get("requestHash"))) throw conflict("同一请求号对应了不同航班或产品");
+            return detail(uid,((Number)prior.get("policyId")).longValue());
+        }
+        if (dao.existing(uid,fid)!=null) throw conflict("本航班已投保，请查看原保单");
+        var p=dao.product(product);
+        if (p==null) throw new BusinessException(HttpStatus.NOT_FOUND,"产品不存在");
+        var flight=dao.flight(fid);
+        if (flight==null) throw new BusinessException(HttpStatus.NOT_FOUND,"未找到可投保模拟航班");
+        String status=dao.flightStatus((String)flight.get("flightDate"),fid);
+        Instant dep=utc((String)flight.get("departureLocal"),(String)flight.get("timeZone"));
+        int mins=(int)p.get("cutoffMinutes");
+        LocalDateTime now=dao.now();
+        checkSale((String)p.get("status"),status,dep,mins,now.toInstant(ZoneOffset.UTC));
+        var snap=new LinkedHashMap<>(p);
+        snap.remove("status");
+        snap.put("metric","ARRIVAL_DELAY_MINUTES_GTE");
+        snap.put("scheduledDepartureUtc",dep.toString());
+        snap.put("originTimeZone",flight.get("timeZone"));
+        snap.put("combination","ONE_PAYOUT_PER_POLICY");
+        snap.put("cancelRule","CANCELLED");
+        snap.put("reviewRule","DIVERTED_OR_MISSING_ARRIVAL");
+        var order=new HashMap<>(p);
+        try { order.put("snapshot",json.writeValueAsString(snap)); }
+        catch (JsonProcessingException e) { throw new IllegalStateException(e); }
+        order.put("uid",uid); order.put("fid",fid); order.put("key",key); order.put("hash",digest);
+        order.put("createdAt",now);
+        var departure=LocalDateTime.ofInstant(dep,ZoneOffset.UTC);
+        order.put("expiresAt",departure.plusHours((int)p.get("coverageHours")));
+        dao.create(order);
+        long pid=((Number)order.get("policyId")).longValue();
+        finance.collect(pid,uid,Long.parseLong(p.get("reserveId").toString()),
+                new BigDecimal(p.get("premiumAmount").toString()),(String)p.get("currency"));
+        if (dao.activate(pid,departure.minusMinutes(mins))!=1) throw conflict("未在截止前完成支付");
+        return detail(uid,pid);
+    }
+}
