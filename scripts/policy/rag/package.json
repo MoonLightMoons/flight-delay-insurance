@@ -1,0 +1,10 @@
+{
+  "name": "s103-clauses",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=20.19"},
+  "dependencies": {
+    "@node-llama-cpp/win-x64": "3.22.4",
+    "node-llama-cpp": "3.22.4"
+  }
+}
