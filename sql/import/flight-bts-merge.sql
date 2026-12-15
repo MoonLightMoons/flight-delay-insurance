@@ -27,7 +27,13 @@ CREATE TEMPORARY TABLE flight_bts_resolved ENGINE=InnoDB AS
 SELECT s.*, c.carrier_id, o.airport_id AS origin_airport_id,
     d.airport_id AS destination_airport_id, a.aircraft_id,
     TIMESTAMP(s.flight_date, MAKETIME(s.scheduled_departure_hhmm DIV 100,
-        MOD(s.scheduled_departure_hhmm, 100), 0)) AS scheduled_departure_local
+        MOD(s.scheduled_departure_hhmm, 100), 0)) AS scheduled_departure_local,
+    CASE WHEN s.is_cancelled = 1 THEN 'CANCELLED' WHEN s.is_diverted = 1 THEN 'DIVERTED'
+         WHEN s.actual_arrival_hhmm IS NOT NULL OR s.arrival_delay_minutes IS NOT NULL THEN 'ARRIVED'
+         WHEN s.actual_departure_hhmm IS NOT NULL THEN 'DEPARTED' ELSE 'SCHEDULED' END AS source_status,
+    CASE WHEN s.is_cancelled = 1 OR s.is_diverted = 1 OR s.arrival_delay_minutes IS NULL THEN 'UNKNOWN'
+         WHEN s.arrival_delay_minutes >= 15 THEN 'DELAYED' ELSE 'ON_TIME' END AS source_delay_status,
+    CASE WHEN s.is_cancelled = 1 THEN s.cancellation_code END AS source_cancellation_code
 FROM flight_bts_stage s
 JOIN carrier c ON c.bts_dot_id = s.bts_dot_id
 JOIN airport o ON o.bts_airport_id = s.bts_origin_id
@@ -46,12 +52,13 @@ FROM flight_bts_resolved r LEFT JOIN flight_identity i ON i.data_source = 'BTS'
 WHERE i.flight_id IS NULL;
 
 CREATE TEMPORARY TABLE flight_bts_identified ENGINE=InnoDB AS
-SELECT r.*, i.flight_id
+SELECT r.*, i.flight_id, f.flight_id IS NULL AS new_fact
 FROM flight_bts_resolved r JOIN flight_identity i ON i.data_source = 'BTS'
     AND (i.flight_date, i.carrier_id, i.flight_number, i.origin_airport_id,
          i.destination_airport_id, i.scheduled_departure_local) =
         (r.flight_date, r.carrier_id, r.flight_number, r.origin_airport_id,
-         r.destination_airport_id, r.scheduled_departure_local);
+         r.destination_airport_id, r.scheduled_departure_local)
+LEFT JOIN flight_schedule f ON f.flight_date = r.flight_date AND f.flight_id = i.flight_id;
 
 INSERT INTO flight_schedule (flight_date, flight_id, data_source, carrier_id, origin_airport_id,
     destination_airport_id, aircraft_id, scheduled_departure_local, scheduled_departure_hhmm,
@@ -60,29 +67,47 @@ INSERT INTO flight_schedule (flight_date, flight_id, data_source, carrier_id, or
 SELECT r.flight_date, r.flight_id, 'BTS', r.carrier_id, r.origin_airport_id, r.destination_airport_id,
     r.aircraft_id, r.scheduled_departure_local, r.scheduled_departure_hhmm, r.scheduled_arrival_hhmm,
     r.actual_departure_hhmm, r.actual_arrival_hhmm, r.departure_delay_minutes, r.arrival_delay_minutes,
-    CASE WHEN r.is_cancelled = 1 THEN 'CANCELLED' WHEN r.is_diverted = 1 THEN 'DIVERTED'
-         WHEN r.actual_arrival_hhmm IS NOT NULL OR r.arrival_delay_minutes IS NOT NULL THEN 'ARRIVED'
-         WHEN r.actual_departure_hhmm IS NOT NULL THEN 'DEPARTED' ELSE 'SCHEDULED' END,
-    CASE WHEN r.is_cancelled = 1 OR r.is_diverted = 1 OR r.arrival_delay_minutes IS NULL THEN 'UNKNOWN'
-         WHEN r.arrival_delay_minutes >= 15 THEN 'DELAYED' ELSE 'ON_TIME' END,
-    CASE WHEN r.is_cancelled = 1 THEN r.cancellation_code END
-FROM flight_bts_identified r LEFT JOIN flight_schedule f
-    ON f.flight_date = r.flight_date AND f.flight_id = r.flight_id
-WHERE f.flight_id IS NULL;
+    r.source_status, r.source_delay_status, r.source_cancellation_code
+FROM flight_bts_identified r
+WHERE r.new_fact;
 
 INSERT INTO flight_delay_cause (flight_id, carrier_delay_minutes, weather_delay_minutes, nas_delay_minutes,
     security_delay_minutes, late_aircraft_delay_minutes)
 SELECT r.flight_id, r.carrier_delay_minutes, r.weather_delay_minutes, r.nas_delay_minutes,
     r.security_delay_minutes, r.late_aircraft_delay_minutes
-FROM flight_bts_identified r LEFT JOIN flight_delay_cause d ON d.flight_id = r.flight_id
-WHERE d.flight_id IS NULL AND COALESCE(r.carrier_delay_minutes, r.weather_delay_minutes,
+FROM flight_bts_identified r
+WHERE r.new_fact AND COALESCE(r.carrier_delay_minutes, r.weather_delay_minutes,
     r.nas_delay_minutes, r.security_delay_minutes, r.late_aircraft_delay_minutes) IS NOT NULL;
 
-SELECT COUNT(*) AS identified, COUNT(f.flight_id) AS facts, COALESCE(SUM(
-    f.flight_id IS NOT NULL AND (f.data_source <> 'BTS' OR f.carrier_id <> r.carrier_id
-        OR f.origin_airport_id <> r.origin_airport_id OR f.destination_airport_id <> r.destination_airport_id
-        OR f.scheduled_departure_local <> r.scheduled_departure_local)), 0) AS inconsistent_facts
-FROM flight_bts_identified r LEFT JOIN flight_schedule f
-    ON f.flight_date = r.flight_date AND f.flight_id = r.flight_id;
+-- 对已有记录只报告差异。空值和零值分开比较，已运控的记录单独计数。
+WITH comparison AS (
+    SELECT f.flight_id, f.version,
+        f.data_source <> 'BTS' OR f.carrier_id <> r.carrier_id
+            OR f.origin_airport_id <> r.origin_airport_id OR f.destination_airport_id <> r.destination_airport_id
+            OR f.scheduled_departure_local <> r.scheduled_departure_local AS identity_diff,
+        NOT (f.actual_departure_hhmm <=> r.actual_departure_hhmm)
+            OR NOT (f.actual_arrival_hhmm <=> r.actual_arrival_hhmm) AS times_diff,
+        NOT (f.departure_delay_minutes <=> r.departure_delay_minutes)
+            OR NOT (f.arrival_delay_minutes <=> r.arrival_delay_minutes) AS delays_diff,
+        f.status <> r.source_status OR f.delay_status <> r.source_delay_status
+            OR NOT (f.cancellation_code <=> r.source_cancellation_code) AS status_diff,
+        NOT (d.carrier_delay_minutes <=> r.carrier_delay_minutes)
+            OR NOT (d.weather_delay_minutes <=> r.weather_delay_minutes)
+            OR NOT (d.nas_delay_minutes <=> r.nas_delay_minutes)
+            OR NOT (d.security_delay_minutes <=> r.security_delay_minutes)
+            OR NOT (d.late_aircraft_delay_minutes <=> r.late_aircraft_delay_minutes) AS causes_diff
+    FROM flight_bts_identified r LEFT JOIN flight_schedule f
+        ON f.flight_date = r.flight_date AND f.flight_id = r.flight_id
+    LEFT JOIN flight_delay_cause d ON d.flight_id = f.flight_id
+)
+SELECT COUNT(*) AS identified, COUNT(flight_id) AS facts,
+    COALESCE(SUM(identity_diff), 0) AS inconsistent_facts,
+    COALESCE(SUM(flight_id IS NOT NULL AND times_diff), 0) AS changed_actual_times,
+    COALESCE(SUM(flight_id IS NOT NULL AND delays_diff), 0) AS changed_delay_minutes,
+    COALESCE(SUM(flight_id IS NOT NULL AND status_diff), 0) AS changed_status,
+    COALESCE(SUM(flight_id IS NOT NULL AND causes_diff), 0) AS changed_delay_causes,
+    COALESCE(SUM(version = 0 AND (times_diff OR delays_diff OR status_diff OR causes_diff)), 0) AS source_drift_unedited,
+    COALESCE(SUM(version > 0 AND (times_diff OR delays_diff OR status_diff OR causes_diff)), 0) AS source_drift_operated
+FROM comparison;
 
 DROP TEMPORARY TABLE flight_bts_identified, flight_bts_resolved;

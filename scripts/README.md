@@ -39,7 +39,9 @@ LOAD DATA LOCAL INFILE 'data/processed/bts-aligned-sample/2024-01.tsv'
 SELECT ROW_COUNT() AS staged, @@warning_count AS warnings;
 ```
 
-暂存行数等于 `counts.csv` 的 `accepted` 且零警告时，再执行 `source sql/import/flight-bts-merge.sql`。该脚本开启事务并输出 `identified`、`facts` 和 `inconsistent_facts`。执行无错误、前两者等于暂存行数且不一致数为 0 时执行 `COMMIT`；有错误或数字不符时执行 `ROLLBACK` 并关闭该会话。相同月份重跑会复用已存在的标识与事实。每月导入和复核结束后关闭该会话，协调同一月份只由一个操作者导入。
+暂存行数等于 `counts.csv` 的 `accepted` 且零警告时，再执行 `source sql/import/flight-bts-merge.sql`。脚本会开启事务并输出核对结果。执行无错误、`identified` 和 `facts` 等于暂存行数、`inconsistent_facts` 和 `source_drift_unedited` 均为 0 时，可执行 `COMMIT`。有错误或数字不符时执行 `ROLLBACK`，关闭会话并保留诊断。
+
+重跑会复用已有标识，保留已有事实和归因。报告分别统计实际时刻、延误分钟、状态及取消原因、五类延误归因的差异，同一航班可能计入多类。`source_drift_unedited` 统计版本为 0 且至少有一项差异的航班。`source_drift_operated` 统计已有运控版本且存在差异的航班，供复核运控日志。每月导入和复核结束后关闭会话，同一月份由一个操作者导入。
 
 全部月份按 `flight_date` 和 `data_source='BTS'` 逐月对账。最终查询为 `SELECT COUNT(*) FROM flight_schedule WHERE data_source='BTS';`。 [MySQL LOCAL 数据加载](https://dev.mysql.com/doc/refman/8.0/en/load-data-local-security.html) · [样本实测](../docs/sql-evidence/flight-s1-02.md)
 

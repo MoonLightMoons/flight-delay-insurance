@@ -31,3 +31,7 @@ WHERE f.origin_airport_id = (SELECT airport_id FROM airport WHERE bts_airport_id
 投保联调种子也在该版本的隔离测试库中通过 SSL 运行。生成两班 `SCHEDULED` 航班和一班 `CANCELLED` 航班，三班日期均在未来，标识表和事实表逐条匹配。同日重跑后航班 ID 及状态一致。[联调种子 SQL](../../sql/seed/flight-policy-fixtures.sql)
 
 机场资料修复后，另验证了空库直接执行种子，以及先导入 1,000 条真实 BTS 航班再执行种子两种顺序。两种顺序均为 ATL 和 MIA 补齐 `America/New_York` 与机场名称。重跑验证中，已有非空名称与时区别名得以保留，空白值被补齐，三班航班 ID 保持一致。[审查反馈](https://github.com/MoonLightMoons/flight-delay-insurance/pull/1#issuecomment-7737249265)
+
+重复导入差异统计以同一批 1,000 条 BTS 航班验证。用原样本重跑，新增的差异计数均为 0。将 1 班设置为具有运控版本后，在暂存表模拟源数据修订，修改实际到达时刻、到达延误、取消状态与天气归因。四类分别报告 1,000 条差异，去重后按版本归类为 999 条未运控、1 条已运控。回滚后事实和归因与修订前一致。[合并脚本](../../sql/import/flight-bts-merge.sql)
+
+复核时，S1-02 账号仍只可见共享开发库，且该库可见表数为 0。1,000 条样本所需的暂存 SQL 和导入步骤已在本地验证，远端写入待 S1-05 指定隔离测试库。
