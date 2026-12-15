@@ -1,0 +1,48 @@
+{
+  "method": "POST /api/policies",
+  "headers": {
+    "Idempotency-Key": "3efdac4a-e8eb-48d4-bc54-09cff46df0f0"
+  },
+  "body": {
+    "flightId": "1",
+    "productId": "2"
+  },
+  "response": {
+    "code": 0,
+    "message": "OK",
+    "data": {
+      "premiumAmount": "20.00",
+      "createdAt": "2026-12-14T17:32:06.157000Z",
+      "policyId": "1",
+      "productId": "2",
+      "reserveId": "1",
+      "effectiveAt": "2026-12-14T17:32:06.192000Z",
+      "passengerId": "1",
+      "flightId": "1",
+      "currency": "CNY",
+      "termsSnapshot": {
+        "metric": "ARRIVAL_DELAY_MINUTES_GTE",
+        "currency": "CNY",
+        "productId": "2",
+        "reserveId": "1",
+        "cancelRule": "CANCELLED",
+        "reviewRule": "DIVERTED_OR_MISSING_ARRIVAL",
+        "combination": "ONE_PAYOUT_PER_POLICY",
+        "productCode": "STD",
+        "productName": "标准版",
+        "payoutAmount": "200.00",
+        "termsVersion": "1.0",
+        "coverageHours": 48,
+        "cutoffMinutes": 120,
+        "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+        "premiumAmount": "20.00",
+        "originTimeZone": "Asia/Shanghai",
+        "cancellationAmount": "200.00",
+        "delayThresholdMinutes": 120,
+        "scheduledDepartureUtc": "2026-12-17T01:30:00Z"
+      },
+      "expiresAt": "2026-12-19T01:30:00.000000Z",
+      "status": "ACTIVE"
+    }
+  }
+}

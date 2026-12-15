@@ -1,0 +1,36 @@
+{
+  "isolation": [
+    {
+      "level": "READ COMMITTED",
+      "reader": "174",
+      "writer": "176",
+      "first": "500.00",
+      "second": "480.00",
+      "lockingRead": "480.00"
+    },
+    {
+      "level": "REPEATABLE READ",
+      "reader": "179",
+      "writer": "180",
+      "first": "500.00",
+      "second": "500.00",
+      "lockingRead": "480.00"
+    }
+  ],
+  "lock": {
+    "waiting": "185",
+    "owner": "181",
+    "columns": "table,index,type,mode,request,blocker,key,waitingTrx,blockingTrx",
+    "sample": [
+      "passenger",
+      "PRIMARY",
+      "RECORD",
+      "X,REC_NOT_GAP",
+      "WAITING",
+      "GRANTED",
+      "1",
+      "3339",
+      "3338"
+    ]
+  }
+}

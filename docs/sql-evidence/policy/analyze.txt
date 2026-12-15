@@ -1,0 +1,111 @@
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=1.97..1.98 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=1.97..1.98 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0979..1.87 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0448..0.0714 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0436..0.0677 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0224..0.0331 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0216..0.0316 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.476..0.477 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.474..0.475 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.121..0.437 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.264..0.266 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.264..0.265 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0537..0.233 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0113..0.0181 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0109..0.0175 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0102..0.0172 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0099..0.0162 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.237..0.238 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.236..0.237 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0332..0.206 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.24..0.241 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.239..0.241 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0309..0.21 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0098..0.0164 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0095..0.0158 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0107..0.0179 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0103..0.0167 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.197..0.199 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.197..0.198 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.025..0.156 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.18..0.182 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.18..0.181 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0232..0.152 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0098..0.0166 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0095..0.0155 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0101..0.0171 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0097..0.0159 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.231..0.233 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.23..0.231 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0304..0.197 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.764..0.77 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.762..0.766 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.119..0.64 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0426..0.0671 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0411..0.0629 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0326..0.0556 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0315..0.0517 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.626..0.632 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.625..0.628 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.095..0.52 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.619..0.624 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.617..0.62 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.079..0.529 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0283..0.048 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0272..0.045 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0261..0.0452 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0252..0.0423 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.42..0.421 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.419..0.42 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0864..0.362 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.242..0.244 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.242..0.243 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0371..0.211 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.012..0.0194 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0118..0.0187 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.011..0.018 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0106..0.017 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.253..0.255 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.253..0.254 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0385..0.217 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.244..0.246 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.243..0.244 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0376..0.212 rows=150 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.012..0.0193 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0117..0.0182 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=15.7 rows=20) (actual time=0.0098..0.0169 rows=20 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0094..0.0153 rows=20 loops=1)
+
+-> Limit: 20 row(s)  (cost=52.5 rows=20) (actual time=0.245..0.247 rows=20 loops=1)
+    -> Sort: insurance_policy.created_at DESC, insurance_policy.policy_id DESC, limit input to 20 row(s) per chunk  (cost=52.5 rows=150) (actual time=0.245..0.246 rows=20 loops=1)
+        -> Index lookup on insurance_policy using uk_policy_trip (passenger_id=1)  (cost=52.5 rows=150) (actual time=0.0369..0.212 rows=150 loops=1)

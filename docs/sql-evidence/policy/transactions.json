@@ -1,0 +1,231 @@
+{
+  "environment": "127.0.0.1 MySQL 8.0.45，独立预演，非共享库",
+  "passed": 31,
+  "cases": [
+    {
+      "case": "正常投保，列顺序为保单数、保费流水数、钱包、准备金",
+      "actual": [
+        [
+          "0",
+          "0",
+          "500.00",
+          "100000.00"
+        ],
+        [
+          "1",
+          "1",
+          "480.00",
+          "100020.00"
+        ]
+      ]
+    },
+    {
+      "case": "同键重放",
+      "actual": "1"
+    },
+    {
+      "case": "同键改参",
+      "actual": [
+        409,
+        "同一请求号对应了不同航班或产品"
+      ]
+    },
+    {
+      "case": "跨产品重复",
+      "actual": [
+        409,
+        "本航班已投保，请查看原保单"
+      ]
+    },
+    {
+      "case": "失效产品",
+      "actual": [
+        409,
+        "该版产品未在售"
+      ]
+    },
+    {
+      "case": "缺失航班",
+      "actual": [
+        404,
+        "未找到可投保模拟航班"
+      ]
+    },
+    {
+      "case": "缺失产品",
+      "actual": [
+        404,
+        "产品不存在"
+      ]
+    },
+    {
+      "case": "无效请求键",
+      "actual": [
+        400,
+        "请检查编号、参数范围和请求格式"
+      ]
+    },
+    {
+      "case": "拒绝客户端覆盖 passengerId",
+      "actual": 400
+    },
+    {
+      "case": "拒绝客户端覆盖 premiumAmount",
+      "actual": 400
+    },
+    {
+      "case": "负保费",
+      "actual": "ERROR 3819 (HY000) at line 2: Check constraint 'ck_product_money' is violated."
+    },
+    {
+      "case": "试图改写条款",
+      "actual": "ERROR 1644 (45000) at line 2: 已签发要素不可修改"
+    },
+    {
+      "case": "非法状态回退",
+      "actual": "ERROR 1644 (45000) at line 2: 已签发要素不可修改"
+    },
+    {
+      "case": "无效准备金外键",
+      "actual": "ERROR 1452 (23000) at line 2: Cannot add or update a child row: a foreign key constraint fails (`s103_qa_20261215013156`.`insurance_product`, CONSTRAINT `fk_product_reserve` FOREIGN KEY (`reserve_id`) REFERENCES `insurance_reserve` (`reserve_id`))"
+    },
+    {
+      "case": "必填姓名",
+      "actual": "ERROR 1048 (23000) at line 2: Column 'display_name' cannot be null"
+    },
+    {
+      "case": "业务唯一键",
+      "actual": "ERROR 1062 (23000) at line 2: Duplicate entry '1-1' for key 'insurance_policy.uk_policy_trip'"
+    },
+    {
+      "case": "保费流水唯一",
+      "actual": "ERROR 1062 (23000) at line 2: Duplicate entry 'PREMIUM-1' for key 'fund_transaction.uk_fund_once'"
+    },
+    {
+      "case": "准备金更新后钱包不足，事务回滚",
+      "actual": [
+        [
+          "1",
+          "1",
+          "1.00",
+          "100020.00"
+        ],
+        [
+          "1",
+          "1",
+          "1.00",
+          "100020.00"
+        ],
+        "钱包余额不足或币种不匹配"
+      ]
+    },
+    {
+      "case": "扣款后模拟流水写入失败，整单回滚",
+      "actual": [
+        [
+          "1",
+          "1",
+          "480.00",
+          "100020.00"
+        ],
+        [
+          "1",
+          "1",
+          "480.00",
+          "100020.00"
+        ],
+        500
+      ]
+    },
+    {
+      "case": "拒绝非管理员新增产品",
+      "actual": 403
+    },
+    {
+      "case": "拒绝超精度报价",
+      "actual": 400
+    },
+    {
+      "case": "版本状态 5",
+      "actual": "ACTIVE"
+    },
+    {
+      "case": "版本状态 2",
+      "actual": "INACTIVE"
+    },
+    {
+      "case": "旧版下架保单快照不变",
+      "actual": {
+        "metric": "ARRIVAL_DELAY_MINUTES_GTE",
+        "currency": "CNY",
+        "productId": "2",
+        "reserveId": "1",
+        "cancelRule": "CANCELLED",
+        "reviewRule": "DIVERTED_OR_MISSING_ARRIVAL",
+        "combination": "ONE_PAYOUT_PER_POLICY",
+        "productCode": "STD",
+        "productName": "标准版",
+        "payoutAmount": "200.00",
+        "termsVersion": "1.0",
+        "coverageHours": 48,
+        "cutoffMinutes": 120,
+        "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+        "premiumAmount": "20.00",
+        "originTimeZone": "Asia/Shanghai",
+        "cancellationAmount": "200.00",
+        "delayThresholdMinutes": 120,
+        "scheduledDepartureUtc": "2026-12-17T01:30:00Z"
+      }
+    },
+    {
+      "case": "分页和时间边界",
+      "actual": "400 / 400 / 首张保单"
+    },
+    {
+      "case": "已起飞航班拒保",
+      "actual": 409
+    },
+    {
+      "case": "历史数据隔离",
+      "actual": 404
+    },
+    {
+      "case": "不可读取他人保单",
+      "actual": 404
+    },
+    {
+      "case": "20并发不同键抢投",
+      "actual": {
+        "http": {
+          "409": 19,
+          "200": 1
+        },
+        "policyIds": [
+          "6"
+        ],
+        "policy_ledger_amount": "1\t1\t10.00"
+      }
+    },
+    {
+      "case": "20并发同键重放",
+      "actual": {
+        "http": {
+          "200": 20
+        },
+        "policyIds": [
+          "7"
+        ],
+        "policy_ledger_amount": "1\t1\t10.00"
+      }
+    },
+    {
+      "case": "两轮并发后余额守恒，含他人一条未支付样本",
+      "actual": [
+        "4",
+        "3",
+        "460.00",
+        "100040.00"
+      ]
+    }
+  ]
+}

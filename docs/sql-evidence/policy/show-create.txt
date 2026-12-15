@@ -1,0 +1,103 @@
+8.0.45	REPEATABLE-READ
+Ssl_version	TLSv1.3
+passenger	CREATE TABLE `passenger` (
+  `passenger_id` bigint NOT NULL AUTO_INCREMENT,
+  `account_ref` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `display_name` varchar(60) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `status` varchar(12) COLLATE utf8mb4_0900_as_cs NOT NULL DEFAULT 'ACTIVE',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`passenger_id`),
+  UNIQUE KEY `uk_passenger_account` (`account_ref`),
+  CONSTRAINT `ck_passenger_name` CHECK (((char_length(trim(`display_name`)) > 0) and (char_length(trim(`account_ref`)) > 0))),
+  CONSTRAINT `ck_passenger_status` CHECK ((`status` in (_utf8mb4'ACTIVE',_utf8mb4'INACTIVE')))
+) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs
+insurance_product	CREATE TABLE `insurance_product` (
+  `product_id` bigint NOT NULL AUTO_INCREMENT,
+  `reserve_id` bigint NOT NULL,
+  `product_code` varchar(20) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `product_name` varchar(40) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `terms_version` varchar(20) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `premium_amount` decimal(19,2) NOT NULL,
+  `currency` char(3) COLLATE utf8mb4_0900_as_cs NOT NULL DEFAULT 'CNY',
+  `cutoff_minutes` int NOT NULL,
+  `delay_threshold_minutes` int NOT NULL,
+  `payout_amount` decimal(19,2) NOT NULL,
+  `cancellation_amount` decimal(19,2) NOT NULL,
+  `coverage_hours` int NOT NULL DEFAULT '48',
+  `exclusion_text` varchar(300) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `status` varchar(12) COLLATE utf8mb4_0900_as_cs NOT NULL DEFAULT 'DRAFT',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`product_id`),
+  UNIQUE KEY `uk_product_terms` (`product_code`,`terms_version`),
+  KEY `fk_product_reserve` (`reserve_id`),
+  CONSTRAINT `fk_product_reserve` FOREIGN KEY (`reserve_id`) REFERENCES `insurance_reserve` (`reserve_id`),
+  CONSTRAINT `ck_product_money` CHECK (((`premium_amount` > 0) and (`payout_amount` > 0) and (`cancellation_amount` >= 0) and (`currency` = _utf8mb4'CNY'))),
+  CONSTRAINT `ck_product_status` CHECK ((`status` in (_utf8mb4'DRAFT',_utf8mb4'ACTIVE',_utf8mb4'INACTIVE'))),
+  CONSTRAINT `ck_product_window` CHECK (((`cutoff_minutes` between 1 and 10080) and (`delay_threshold_minutes` between 1 and 1440) and (`coverage_hours` between 1 and 336) and (char_length(trim(`exclusion_text`)) > 0)))
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs
+insurance_policy	CREATE TABLE `insurance_policy` (
+  `policy_id` bigint NOT NULL AUTO_INCREMENT,
+  `passenger_id` bigint NOT NULL,
+  `flight_id` bigint NOT NULL,
+  `product_id` bigint NOT NULL,
+  `reserve_id` bigint NOT NULL,
+  `request_id` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `request_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `premium_amount` decimal(19,2) NOT NULL,
+  `currency` char(3) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `terms_snapshot` json NOT NULL,
+  `created_at` datetime(3) NOT NULL,
+  `effective_at` datetime(3) DEFAULT NULL,
+  `expires_at` datetime(3) NOT NULL,
+  `status` varchar(12) COLLATE utf8mb4_0900_as_cs NOT NULL DEFAULT 'PENDING',
+  PRIMARY KEY (`policy_id`),
+  UNIQUE KEY `uk_policy_trip` (`passenger_id`,`flight_id`),
+  UNIQUE KEY `uk_policy_request` (`passenger_id`,`request_id`),
+  KEY `idx_policy_history` (`passenger_id`,`created_at` DESC,`policy_id` DESC,`flight_id`,`product_id`,`status`,`premium_amount`),
+  KEY `fk_policy_flight` (`flight_id`),
+  KEY `fk_policy_product` (`product_id`),
+  KEY `fk_policy_reserve` (`reserve_id`),
+  CONSTRAINT `fk_policy_flight` FOREIGN KEY (`flight_id`) REFERENCES `flight_identity` (`flight_id`),
+  CONSTRAINT `fk_policy_passenger` FOREIGN KEY (`passenger_id`) REFERENCES `passenger` (`passenger_id`),
+  CONSTRAINT `fk_policy_product` FOREIGN KEY (`product_id`) REFERENCES `insurance_product` (`product_id`),
+  CONSTRAINT `fk_policy_reserve` FOREIGN KEY (`reserve_id`) REFERENCES `insurance_reserve` (`reserve_id`),
+  CONSTRAINT `ck_policy_dates` CHECK (((`expires_at` > `created_at`) and (((`status` = _utf8mb4'PENDING') and (`effective_at` is null)) or ((`status` in (_utf8mb4'ACTIVE',_utf8mb4'EXPIRED',_utf8mb4'CANCELLED')) and (`effective_at` is not null) and (`effective_at` >= `created_at`) and (`effective_at` < `expires_at`))))),
+  CONSTRAINT `ck_policy_money` CHECK (((`premium_amount` > 0) and (`currency` = _utf8mb4'CNY'))),
+  CONSTRAINT `ck_policy_snapshot` CHECK (((json_type(`terms_snapshot`) = _utf8mb4'OBJECT') and (json_contains_path(`terms_snapshot`,_utf8mb4'all',_utf8mb4'$.productId',_utf8mb4'$.reserveId',_utf8mb4'$.termsVersion',_utf8mb4'$.premiumAmount',_utf8mb4'$.currency',_utf8mb4'$.delayThresholdMinutes',_utf8mb4'$.payoutAmount',_utf8mb4'$.cancellationAmount',_utf8mb4'$.exclusionText',_utf8mb4'$.cutoffMinutes',_utf8mb4'$.coverageHours',_utf8mb4'$.metric',_utf8mb4'$.scheduledDepartureUtc') = 1) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.premiumAmount')) = cast(`premium_amount` as char charset utf8mb4)) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.currency')) = `currency`) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.productId')) = cast(`product_id` as char charset utf8mb4)) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.reserveId')) = cast(`reserve_id` as char charset utf8mb4))))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs
+fund_transaction	CREATE TABLE `fund_transaction` (
+  `transaction_id` bigint NOT NULL AUTO_INCREMENT,
+  `reserve_id` bigint NOT NULL,
+  `wallet_id` bigint NOT NULL,
+  `policy_id` bigint NOT NULL,
+  `claim_id` bigint DEFAULT NULL,
+  `business_type` varchar(12) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `currency` char(3) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `amount` decimal(19,2) NOT NULL,
+  `occurred_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`transaction_id`),
+  UNIQUE KEY `uk_fund_once` (`business_type`,`policy_id`),
+  KEY `wallet_id` (`wallet_id`),
+  KEY `reserve_id` (`reserve_id`),
+  KEY `policy_id` (`policy_id`),
+  CONSTRAINT `fund_transaction_ibfk_1` FOREIGN KEY (`wallet_id`) REFERENCES `passenger_wallet` (`wallet_id`),
+  CONSTRAINT `fund_transaction_ibfk_2` FOREIGN KEY (`reserve_id`) REFERENCES `insurance_reserve` (`reserve_id`),
+  CONSTRAINT `fund_transaction_ibfk_3` FOREIGN KEY (`policy_id`) REFERENCES `insurance_policy` (`policy_id`),
+  CONSTRAINT `fund_transaction_chk_1` CHECK ((`amount` > 0)),
+  CONSTRAINT `fund_transaction_chk_2` CHECK (((`business_type` = _utf8mb4'PREMIUM') and (`claim_id` is null)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs
+bu_policy_guard	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	CREATE DEFINER=`root`@`localhost` TRIGGER `bu_policy_guard` BEFORE UPDATE ON `insurance_policy` FOR EACH ROW BEGIN
+    IF NOT (OLD.terms_snapshot <=> NEW.terms_snapshot) OR OLD.policy_id<>NEW.policy_id
+      OR OLD.passenger_id<>NEW.passenger_id OR OLD.flight_id<>NEW.flight_id
+      OR OLD.product_id<>NEW.product_id OR OLD.reserve_id<>NEW.reserve_id
+      OR OLD.premium_amount<>NEW.premium_amount OR OLD.currency<>NEW.currency
+      OR OLD.request_id<>NEW.request_id OR OLD.request_hash<>NEW.request_hash
+      OR OLD.created_at<>NEW.created_at OR OLD.expires_at<>NEW.expires_at
+      OR (OLD.status<>'PENDING' AND NOT (OLD.effective_at <=> NEW.effective_at)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='已签发要素不可修改';
+    END IF;
+    IF NEW.status<>OLD.status AND NOT ((OLD.status='PENDING' AND NEW.status='ACTIVE')
+        OR (OLD.status='ACTIVE' AND NEW.status IN ('EXPIRED','CANCELLED'))) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='保单状态流转非法';
+    END IF;
+END	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_0900_as_cs	2026-12-15 01:31:57.74
