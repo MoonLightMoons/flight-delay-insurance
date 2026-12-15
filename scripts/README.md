@@ -52,3 +52,15 @@ python scripts/bts/stage_sql.py data/processed/bts-aligned-sample/2024-01.tsv da
 ```
 
 在团队指定的隔离测试库用 SSL 连接。空测试库中的执行顺序为 `source sql/schema/flight.sql`、`source sql/import/flight-bts-stage.sql`、`source data/processed/bts-aligned-sample/2024-01-stage.sql`。确认执行无错误且 `SELECT COUNT(*) FROM flight_bts_stage;` 等于生成器输出的记录数，再执行同一合并脚本并核对后提交。该路径用于小样本验证，千万级导入仍按团队确定的批量方式执行。
+
+### 保险投保联调航班
+
+在获准的联调库用 SSL 连接。首次建表执行 `source sql/schema/flight.sql`，然后执行 `source sql/seed/flight-policy-fixtures.sql`。脚本返回各样例在目标库里的 `flight_id`，投保端使用返回值关联 `flight_identity.flight_id`。
+
+| 航班号 | 航线 | 初始状态 | 联调场景 |
+| --- | --- | --- | --- |
+| `9901` | ATL → MIA | `SCHEDULED` | 正常投保 |
+| `9902` | MIA → ATL | `SCHEDULED` | 另一可投保航班 |
+| `9903` | ATL → MIA | `CANCELLED` | 拒绝为已取消航班投保 |
+
+三个样例均标记 `SIMULATED`，默认使用 14 天后的日期。跨天重跑同一批时，先在会话中将 `@s102_fixture_date` 设为首次输出的日期。相同日期重跑会复用 ID，并保留已经发生的状态变更。联调样例无需先导入 BTS 历史数据。

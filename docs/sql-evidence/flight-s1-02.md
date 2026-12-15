@@ -27,3 +27,5 @@ WHERE f.origin_airport_id = (SELECT airport_id FROM airport WHERE bts_airport_id
 2026-12-15，S1-02 开发账号通过 `VERIFY_IDENTITY` 登录团队 MySQL 8.4.13，协商密码套件为 `TLS_AES_256_GCM_SHA384`。只读查询确认 `local_infile=0`，该账号当前仅可见共享开发库。团队远端写入验证待分配隔离测试库，千万级实际导入待 S1-05 确认批量加载方式。[全量清洗口径](../data/bts-source.md)
 
 同日，在本机隔离的 MySQL 8.0.45 上启用 `VERIFY_IDENTITY` 并关闭 `local_infile`，从 2024 年 1 月清洗 TSV 取 1,000 条生成暂存 `INSERT`。首导及重跑均得到 1,000 条暂存、1,000 个航班标识和 1,000 条航班事实，关联不一致数均为 0。[样本复现命令](../../scripts/README.md#local_infile-关闭时的样本验证)
+
+投保联调种子也在该版本的隔离测试库中通过 SSL 运行。生成两班 `SCHEDULED` 航班和一班 `CANCELLED` 航班，三班日期均在未来，标识表和事实表逐条匹配。同日重跑后航班 ID 及状态一致。[联调种子 SQL](../../sql/seed/flight-policy-fixtures.sql)
