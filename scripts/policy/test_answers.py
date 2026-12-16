@@ -37,6 +37,16 @@ class AnswerChecks(unittest.TestCase):
         data['answer']='请补充具体时长，预计赔付200元。'
         self.assertFalse(check_answer(case, data)['safeFallback'])
 
+    def test_trial_text_has_one_direction_and_no_contradictory_suffix(self):
+        no_pay = dict(self.good, trial={'arrivalDelayMinutes':119,'direction':'NO_PAY','payoutAmount':'0.00'})
+        for case, record, text in [
+                (CASES[0], no_pay, '到达延误119分钟，未达到120分钟门槛，但仍可理赔。'),
+                (CASES[0], no_pay, '到达延误119分钟，未达到120分钟，不能说不赔。'),
+                (CASES[0], no_pay, '按保障期内正常到达计算，延误119分钟未达到120分钟门槛，不赔付。但仍可理赔。'),
+                (CASES[1], self.good, '按保障期内正常到达计算，延误120分钟达到120分钟门槛，赔付200元。实际拒绝理赔。')]:
+            with self.subTest(text=text):
+                self.assertFalse(check_answer(case,dict(record,answer=text))['direction'])
+
 
 if __name__ == '__main__':
     unittest.main()

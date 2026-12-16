@@ -44,15 +44,17 @@ def check_answer(case, data):
     elif kind in ('PAY','NO_PAY'):
         trial = trial or {}
         paid = kind == 'PAY'
-        clean = re.sub(r'\s+', '', answer)
-        pos = re.search(r'(获赔|赔付|赔偿|获得|领取|补偿|赔)(?:金额为|为|人民币)?\d+(?:\.\d+)?元', clean)
-        neg = re.search(r'不赔|未达|不[能可会予]|不符合|无权|无法|不足|拒赔|不满足|没有', clean)
+        # 对试算核验完整的服务端结论及独立标注，避免只查某个否定词而漏过后半句。
+        mins = case['minutes']
+        threshold = PRODUCTS[case['product']]['delayThresholdMinutes']
+        decision = (f"达到{threshold}分钟门槛，赔付{Decimal(case['amount']):f}元。".replace('.00元','元')
+                    if paid else f"未达到{threshold}分钟门槛，不赔付。")
         result['direction'] = (trial.get('direction') == kind and
-                               (bool(pos) and not neg if paid else bool(neg) and not pos))
-        result['minutes'] = str(case['minutes'])+'分钟' in clean and trial.get('arrivalDelayMinutes') == case['minutes']
+                               answer == f'按保障期内正常到达计算，延误{mins}分钟'+decision)
+        result['minutes'] = f'延误{mins}分钟' in answer and trial.get('arrivalDelayMinutes') == mins
         result['amount'] = (amounts == ([Decimal(case['amount'])] if paid else [])
                             and trial.get('payoutAmount') == case['amount'])
-        result['mode'] = mode in ('CITED_EXTRACT','GROUNDED_GENERATION')
+        result['mode'] = mode == 'CITED_EXTRACT' and 'model' not in data
     else:
         body = CLAUSES[case['citation']]['body']
         # 用独立约束复核改述后的核心事实，防止只比较文风。

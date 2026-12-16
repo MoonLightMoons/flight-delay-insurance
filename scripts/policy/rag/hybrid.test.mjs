@@ -30,10 +30,10 @@ test('分词去重，RRF 取两路共同前排的候选，产品及快照版本�
   assert.equal(eligible(product,'mixed').length,11)
   assert.equal(eligible({...product,termsVersion:'0.9'},'sim').length,0)
 })
-test('生成允许改述，赔付方向、门槛、金额、引用出错时拦截',()=>{
+test('试算只由规则返回，即使金额和方向相同也不采用模型文案',()=>{
   const trial=trialFor(120,product)
   const good={answer:'到达时晚了120分钟，满足保障期内的理赔条件，可获赔200元。',citations:[terms.id],direction:'PAY',amount:'200.00'}
-  assert.ok(validate(good,[terms],trial,product))
+  assert.ok(!validate(good,[terms],trial,product))
   for(const bad of [{direction:'NO_PAY'},{amount:'300.00'},{citations:['PLUS-1.0-3']},
     {answer:'无法获得200元赔偿。'},{answer:'到达延误120分钟，不能赔付200元。'},
     {answer:'到达延误120分钟，可获赔300元。'},{answer:'到达延误120分钟，满60分钟可获赔200元。'}]){
@@ -147,4 +147,55 @@ test('多条引用不能把保费和赔付金额互换，也不能把到达分�
   assert.ok(validate({...data,answer:'保费为20元，到达延误满120分钟时可赔200元。'},[premium,terms],null,product))
   assert.ok(!validate({answer:'到达延误150分钟，已达到150分钟的门槛，可获赔200元。',
     direction:'PAY',amount:'200.00',citations:[terms.id]},[terms],trialFor(150,product),product))
+})
+
+test('119 分钟反例、否定与双重否定都不能替换服务端试算',async()=>{
+  const cases=[
+    [119,'到达延误119分钟，未达到120分钟门槛，但仍可理赔。'],
+    [119,'到达延误119分钟，不赔付的说法不正确，依然可以申请理赔。'],
+    [119,'到达延误119分钟，未达到120分钟门槛，并非不能获赔。'],
+    [120,'到达延误120分钟，可获赔200元，不过不会支付。'],
+    [120,'到达延误120分钟，虽可获赔200元，实际拒绝理赔。']
+  ]
+  let calls=0
+  for(const [minutes,text] of cases){
+    const trial=trialFor(minutes,product)
+    const forged={answer:text,direction:trial.direction,amount:trial.payoutAmount,citations:[terms.id]}
+    const result=await answer({...product,question:'到达延误'+minutes+'分钟赔吗'},{
+      search:async()=>[terms],generate:async()=>{calls++;return forged}})
+    assert.equal(result.mode,'CITED_EXTRACT')
+    assert.equal(result.answer,minutes===119?'按保障期内正常到达计算，延误119分钟未达到120分钟门槛，不赔付。':
+      '按保障期内正常到达计算，延误120分钟达到120分钟门槛，赔付200元。')
+    assert.deepEqual(result.trial,trial)
+    assert.equal(result.citations[0].id,terms.id)
+  }
+  assert.equal(calls,0)
+})
+test('本人保单按实际事件试算，模型不能改写结论',async()=>{
+  let calls=0
+  for(const minutes of [119,120]){
+    const context={source:'POLICY',policyStatus:'ACTIVE',flightStatus:'ARRIVED',
+      coveredEvent:true,arrivalDelayMinutes:minutes}
+    const result=await answer({...product,question:'我的保单这班能赔吗',context},{
+      search:async()=>[terms],generate:async()=>{calls++}})
+    assert.equal(result.trial.direction,minutes===119?'NO_PAY':'PAY')
+    assert.equal(result.trial.payoutAmount,minutes===119?'0.00':'200.00')
+  }
+  assert.equal(calls,0)
+})
+test('上下文称呼不能给无关问题提供证据，同时保留有效的保单咨询',async()=>{
+  let calls=0
+  const ctx={source:'POLICY',policyStatus:'ACTIVE',flightStatus:'SCHEDULED'}
+  const ask=question=>answer({...product,question,context:ctx},{
+    search:async()=>[{...terms,similarity:.97,lexical:4}],generate:async()=>{calls++}})
+  for(const question of ['这班怎么做红烧肉','我的保单推荐一部电影','这班航班今天吃什么','我的航班一加一等于几',
+    '这张保单','我的保单和这班航班','本次帮我写一首诗','当前航班怎么修电脑']){
+    const r=await ask(question)
+    assert.equal(r.mode,'NO_EVIDENCE',question)
+    assert.deepEqual(r.citations,[])
+    assert.equal(r.context,undefined)
+  }
+  assert.equal(calls,0)
+  assert.equal((await ask('我的保单这班能赔吗')).citations[0].id,terms.id)
+  assert.equal((await ask('这班的延误门槛是多少')).citations[0].id,terms.id)
 })
