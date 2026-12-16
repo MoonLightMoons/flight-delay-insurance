@@ -144,7 +144,7 @@ GET /api/policies/1
 
 ## 6　团队接入
 
-- S1-01 确认账号到 passenger_id 的可信映射及管理员角色。演示身份仅限隔离库。
+- S1-01 确认账号到 passenger_id 的可信映射及管理员角色。演示身份用于隔离环境及[共享库专用测试表](../sql-evidence/policy/shared-check.json)。
 - S1-02 的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
 - S1-04 根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
 - S1-05 先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。

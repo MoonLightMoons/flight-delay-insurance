@@ -1,0 +1,309 @@
+{
+  "environment": {
+    "server": "Team MySQL 8.4.13",
+    "tls": "TLSv1.3 / VERIFY_IDENTITY",
+    "finance": "six dedicated test tables, mock wallet and reserve",
+    "rag": "multilingual-e5-small + Qdrant 1.20.4 + BM25 + RRF, chat off"
+  },
+  "initialRun": {
+    "source": "https://github.com/MoonLightMoons/flight-delay-insurance/blob/54167ac4e5c97a02c6bde6c07edaa293d121c40b/backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java#L178-L225",
+    "result": "首次签发的余额不足、异常回滚、正常签发、重复投保及并发断言通过。随后在第 225 行按币种对账时遇到 MySQL 1267。修正比较方式后复用原请求号，见 replay。",
+    "httpSource": "Surefire MockMvc 输出，按顺序保留故障注入、正常签发和换请求号重复投保的响应状态与正文。",
+    "httpResponses": [
+      {
+        "status": 500,
+        "body": {
+          "code": 500,
+          "message": "S1-03 流水写入后模拟中断",
+          "data": null
+        }
+      },
+      {
+        "status": 200,
+        "body": {
+          "code": 0,
+          "message": "OK",
+          "data": {
+            "premiumAmount": "20.00",
+            "createdAt": "2026-12-16T14:44:51.752000Z",
+            "policyId": "3",
+            "productId": "2",
+            "reserveId": "1",
+            "effectiveAt": "2026-12-16T14:44:51.992000Z",
+            "passengerId": "1",
+            "flightId": "1024",
+            "currency": "CNY",
+            "termsSnapshot": {
+              "metric": "ARRIVAL_DELAY_MINUTES_GTE",
+              "currency": "CNY",
+              "productId": "2",
+              "reserveId": "1",
+              "cancelRule": "CANCELLED",
+              "reviewRule": "DIVERTED_OR_MISSING_ARRIVAL",
+              "combination": "ONE_PAYOUT_PER_POLICY",
+              "productCode": "STD",
+              "productName": "标准版",
+              "payoutAmount": "200.00",
+              "termsVersion": "1.0",
+              "coverageHours": 48,
+              "cutoffMinutes": 120,
+              "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+              "premiumAmount": "20.00",
+              "originTimeZone": "America/New_York",
+              "cancellationAmount": "200.00",
+              "delayThresholdMinutes": 120,
+              "scheduledDepartureUtc": "2026-12-30T14:00:00Z"
+            },
+            "expiresAt": "2027-01-01T14:00:00.000000Z",
+            "status": "ACTIVE"
+          }
+        }
+      },
+      {
+        "status": 409,
+        "body": {
+          "code": 409,
+          "message": "本航班已投保，请查看原保单",
+          "data": null
+        }
+      }
+    ],
+    "assertionSource": "首轮集成测试在对账前已通过的断言，顺序同 balanceFields。",
+    "balanceFields": [
+      "policyCount",
+      "premiumCount",
+      "wallet1",
+      "wallet2",
+      "reserve"
+    ],
+    "balanceAssertions": {
+      "initial": "0/0/500.00/0.00/100000.00",
+      "insufficient": "0/0/500.00/0.00/100000.00",
+      "afterInjectedFailure": "0/0/500.00/0.00/100000.00",
+      "afterIssue": "1/1/480.00/0.00/100020.00",
+      "afterDuplicate": "1/1/480.00/0.00/100020.00",
+      "afterConcurrent": "2/2/460.00/0.00/100040.00"
+    }
+  },
+  "replay": {
+    "flightIds": [
+      1024,
+      1025
+    ],
+    "balanceFields": [
+      "policyCount",
+      "premiumCount",
+      "wallet1",
+      "wallet2",
+      "reserve"
+    ],
+    "mode": "replay",
+    "initial": "2/2/460.00/0.00/100040.00",
+    "checks": {
+      "insufficient": {
+        "after": "2/2/460.00/0.00/100040.00",
+        "message": "钱包余额不足或币种不匹配"
+      },
+      "replayed": {
+        "id": "3",
+        "status": "ACTIVE",
+        "after": "2/2/460.00/0.00/100040.00"
+      },
+      "duplicate": {
+        "message": "本航班已投保，请查看原保单",
+        "code": 409,
+        "after": "2/2/460.00/0.00/100040.00"
+      },
+      "concurrentReplay": {
+        "reconciled": 2,
+        "returnedPolicyIds": [
+          "4",
+          "4",
+          "4"
+        ],
+        "after": "2/2/460.00/0.00/100040.00"
+      },
+      "snapshot": {
+        "metric": "ARRIVAL_DELAY_MINUTES_GTE",
+        "currency": "CNY",
+        "productId": "2",
+        "reserveId": "1",
+        "cancelRule": "CANCELLED",
+        "reviewRule": "DIVERTED_OR_MISSING_ARRIVAL",
+        "combination": "ONE_PAYOUT_PER_POLICY",
+        "productCode": "STD",
+        "productName": "标准版",
+        "payoutAmount": "200.00",
+        "termsVersion": "1.0",
+        "coverageHours": 48,
+        "cutoffMinutes": 120,
+        "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+        "premiumAmount": "20.00",
+        "originTimeZone": "America/New_York",
+        "cancellationAmount": "200.00",
+        "delayThresholdMinutes": 120,
+        "scheduledDepartureUtc": "2026-12-30T14:00:00Z"
+      },
+      "policyRag": {
+        "到达延误119分钟赔吗": {
+          "citations": [
+            {
+              "id": "STD-1.0-3",
+              "title": "模拟航延险·标准版",
+              "version": "1.0",
+              "article": "第3条",
+              "url": "clauses.json#STD-1.0-3",
+              "body": "标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。",
+              "kind": "SIM",
+              "sha256": "eb090cd18ac15cc96f7f058fba84b7268ecb9f8a226017e0027b2b823b7c97eb",
+              "score": 0.032787
+            }
+          ],
+          "mode": "CITED_EXTRACT",
+          "context": "保单已生效。该航班处于计划状态。",
+          "answer": "按保障期内正常到达计算，延误119分钟未达到120分钟门槛，不赔付。",
+          "trial": {
+            "arrivalDelayMinutes": 119,
+            "direction": "NO_PAY",
+            "payoutAmount": "0.00"
+          }
+        },
+        "到达延误120分钟赔吗": {
+          "citations": [
+            {
+              "id": "STD-1.0-3",
+              "title": "模拟航延险·标准版",
+              "version": "1.0",
+              "article": "第3条",
+              "url": "clauses.json#STD-1.0-3",
+              "body": "标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。",
+              "kind": "SIM",
+              "sha256": "eb090cd18ac15cc96f7f058fba84b7268ecb9f8a226017e0027b2b823b7c97eb",
+              "score": 0.032787
+            }
+          ],
+          "mode": "CITED_EXTRACT",
+          "context": "保单已生效。该航班处于计划状态。",
+          "answer": "按保障期内正常到达计算，延误120分钟达到120分钟门槛，赔付200元。",
+          "trial": {
+            "arrivalDelayMinutes": 120,
+            "direction": "PAY",
+            "payoutAmount": "200.00"
+          }
+        },
+        "我的保单这班能赔吗": {
+          "mode": "CITED_EXTRACT",
+          "citations": [
+            {
+              "id": "STD-1.0-3",
+              "title": "模拟航延险·标准版",
+              "version": "1.0",
+              "article": "第3条",
+              "url": "clauses.json#STD-1.0-3",
+              "body": "标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。",
+              "kind": "SIM",
+              "sha256": "eb090cd18ac15cc96f7f058fba84b7268ecb9f8a226017e0027b2b823b7c97eb",
+              "score": 0.032002
+            }
+          ],
+          "context": "保单已生效。该航班处于计划状态。",
+          "answer": "当前记录不足以确认本单赔付结果。标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。"
+        },
+        "取消和延误能叠加吗": {
+          "citations": [
+            {
+              "id": "STD-1.0-4",
+              "title": "模拟航延险·标准版",
+              "version": "1.0",
+              "article": "第4条",
+              "url": "clauses.json#STD-1.0-4",
+              "body": "保障期内航班取消赔200元。取消与到达延误不叠加，同一保单最多赔付一次。",
+              "kind": "SIM",
+              "sha256": "a00f5344310b02056c7fec567e851eb20835f1bba5fe2d15076c816ba1aceafc",
+              "score": 0.032787
+            },
+            {
+              "id": "STD-1.0-3",
+              "title": "模拟航延险·标准版",
+              "version": "1.0",
+              "article": "第3条",
+              "url": "clauses.json#STD-1.0-3",
+              "body": "标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。",
+              "kind": "SIM",
+              "sha256": "eb090cd18ac15cc96f7f058fba84b7268ecb9f8a226017e0027b2b823b7c97eb",
+              "score": 0.031258
+            }
+          ],
+          "mode": "CITED_EXTRACT",
+          "context": "保单已生效。该航班处于计划状态。",
+          "answer": "保障期内航班取消赔200元。取消与到达延误不叠加，同一保单最多赔付一次。\n标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。"
+        },
+        "我的保单怎么做红烧肉": {
+          "answer": "当前资料不足以回答这个问题，请核对产品版本或联系人工。",
+          "mode": "NO_EVIDENCE",
+          "citations": []
+        }
+      }
+    },
+    "verifiedAtUtc": "2026-12-16T14:47:52.480952800Z"
+  },
+  "readOnlyReconciliation": {
+    "checkedAtUtc": "2026-12-16T14:54:21.210649+00:00",
+    "sql": "sql/policy/shared-reconcile.sql",
+    "tableComments": {
+      "s103_test_fund_transaction": "S1-03_SMALL_CHECK",
+      "s103_test_insurance_policy": "S1-03_SMALL_CHECK",
+      "s103_test_insurance_product": "S1-03_SMALL_CHECK",
+      "s103_test_insurance_reserve": "S1-03_SMALL_CHECK",
+      "s103_test_passenger": "S1-03_SMALL_CHECK",
+      "s103_test_passenger_wallet": "S1-03_SMALL_CHECK"
+    },
+    "triggersOnTestTables": 0,
+    "rowCounts": {
+      "passengers": 2,
+      "products": 4,
+      "policies": 2,
+      "reserves": 1,
+      "wallets": 2,
+      "fund_entries": 2
+    },
+    "policies": [
+      {
+        "policy_id": "3",
+        "flight_id": "1024",
+        "passenger_id": "1",
+        "status": "ACTIVE",
+        "terms_version": "1.0",
+        "premium_amount": "20.00",
+        "currency": "CNY",
+        "premium_entries": "1",
+        "premium_paid": "20.00",
+        "fund_currency": "CNY",
+        "threshold_minutes": "120",
+        "trial_amount": "200.00"
+      },
+      {
+        "policy_id": "4",
+        "flight_id": "1025",
+        "passenger_id": "1",
+        "status": "ACTIVE",
+        "terms_version": "1.0",
+        "premium_amount": "20.00",
+        "currency": "CNY",
+        "premium_entries": "1",
+        "premium_paid": "20.00",
+        "fund_currency": "CNY",
+        "threshold_minutes": "120",
+        "trial_amount": "200.00"
+      }
+    ],
+    "balances": {
+      "policies": "2",
+      "fund_entries": "2",
+      "pending": "0",
+      "wallet_1": "460.00",
+      "wallet_2": "0.00",
+      "reserve_balance": "100040.00"
+    }
+  }
+}

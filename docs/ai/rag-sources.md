@@ -85,4 +85,4 @@ flowchart TD
 
 [35 条用例](../../scripts/policy/rag/cases.json) 保留首轮 19 个问题，追加 16 个边界或改写问题。原来的“延误150分钟赔多少”缺少到达口径，改为先澄清。对照组“到达延误150分钟赔多少”试算 200 元。判定时对完整句子、结构化方向、金额、引用条号、版本、正文和 SHA-256 分项核对。“无法获得200元赔偿”会被方向检查拒绝。
 
-[新评审反例与实测](../sql-evidence/policy/direction-review.json)保留两组回归、带称呼的提问和 Spring 只读查询返回值。[复测记录](../sql-evidence/policy/README.md)分别报告检索排名、回答正确性、拒答和处理耗时。[运行步骤](../../scripts/policy/README.md)列出配置、发布、测试和只读演示方式。
+[新评审反例与实测](../sql-evidence/policy/direction-review.json)保留两组回归、带称呼的提问和 Spring 只读查询返回值。[团队库保单问答](../sql-evidence/policy/shared-check.json)在 `replay.checks.policyRag` 中保留实际签发后的五组问答与引用。[复测记录](../sql-evidence/policy/README.md)分别报告检索排名、回答正确性、拒答和处理耗时。[运行步骤](../../scripts/policy/README.md)列出配置、发布、测试和只读演示方式。
