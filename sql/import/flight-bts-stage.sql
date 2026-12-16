@@ -1,0 +1,28 @@
+-- 在同一个 MySQL 会话中创建暂存表。字段顺序与 prepare.py 生成的 TSV 一致。
+CREATE TEMPORARY TABLE flight_bts_stage (
+    flight_date DATE NOT NULL,
+    bts_dot_id INT UNSIGNED NOT NULL,
+    flight_number VARCHAR(8) NOT NULL,
+    bts_origin_id INT UNSIGNED NOT NULL,
+    bts_destination_id INT UNSIGNED NOT NULL,
+    scheduled_departure_hhmm SMALLINT UNSIGNED NOT NULL,
+    scheduled_arrival_hhmm SMALLINT UNSIGNED NOT NULL,
+    actual_departure_hhmm SMALLINT UNSIGNED NULL,
+    actual_arrival_hhmm SMALLINT UNSIGNED NULL,
+    departure_delay_minutes INT NULL,
+    arrival_delay_minutes INT NULL,
+    tail_number VARCHAR(16) NULL,
+    is_cancelled TINYINT UNSIGNED NOT NULL,
+    is_diverted TINYINT UNSIGNED NOT NULL,
+    cancellation_code CHAR(1) NULL,
+    carrier_delay_minutes INT NULL,
+    weather_delay_minutes INT NULL,
+    nas_delay_minutes INT NULL,
+    security_delay_minutes INT NULL,
+    late_aircraft_delay_minutes INT NULL,
+    reporting_carrier_code VARCHAR(12) NOT NULL,
+    origin_code VARCHAR(8) NOT NULL,
+    destination_code VARCHAR(8) NOT NULL,
+    PRIMARY KEY (flight_date, bts_dot_id, flight_number, bts_origin_id,
+        bts_destination_id, scheduled_departure_hhmm)
+) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin;
