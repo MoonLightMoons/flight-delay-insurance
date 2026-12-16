@@ -3,7 +3,7 @@ import argparse
 import json
 import re
 import secrets
-from lab import ROOT, Remote, app, authorize_test, check_remote, get, rag, sql
+from lab import ROOT, Remote, app, authorize_test, check_remote, get, rag, rag_configured, sql
 import uuid
 from rag_verify import evaluate
 from collections import Counter
@@ -157,7 +157,10 @@ def suite(db, flights, admin_key):
     (OUT/"check.txt").write_text(details,encoding="utf8")
     save("transactions.json",dict(environment="团队远端隔离库 MySQL "+q("SELECT VERSION()"),passed=len(log),cases=log))
     print("SQL/HTTP PASS",len(log),flush=True)
-    evaluate(OUT/'rag-integration.json',pid)
+    if rag_configured():
+        evaluate(OUT/'rag-integration.json',pid)
+    else:
+        print('未配置检索服务，本轮未执行保单问答联调。')
 def main():
     parser = argparse.ArgumentParser(description="默认只核对 TLS 连接和公共种子")
     group = parser.add_mutually_exclusive_group()
@@ -184,7 +187,11 @@ def main():
     from locks import observe
     observe(db)
     admin_key = secrets.token_hex(24)
-    with rag(),app(db,admin=admin_key):
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        if rag_configured():
+            stack.enter_context(rag())
+        stack.enter_context(app(db,admin=admin_key))
         suite(db,flights,admin_key)
 
 

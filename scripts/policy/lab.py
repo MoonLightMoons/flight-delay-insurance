@@ -21,7 +21,6 @@ HERE = Path(__file__).resolve().parent
 LOCAL_ROOT = Path.home()/".flight-delay-insurance"
 HOME = Path(os.environ.get("POLICY_LAB_HOME", LOCAL_ROOT/"policy")).resolve()
 LOG = HOME/"logs"
-MODEL = Path(os.environ.get("POLICY_MODEL_DIR",LOCAL_ROOT/"s103-models"))/"qwen2.5-0.5b-instruct-q4_k_m.gguf"
 HOST = "127.0.0.1"  # 浏览器、Spring 和问答之间的 HTTP 通信
 CREATE = getattr(sp, "CREATE_NO_WINDOW", 0)
 
@@ -158,7 +157,7 @@ def process(cmd, env, port, health, filename, cwd=ROOT):
     if busy(port):
         raise RuntimeError(f"{port} 端口被占用")
     LOG.mkdir(parents=True,exist_ok=True)
-    # 问答进程只接收模型和索引位置，数据库凭据仅交给业务服务。
+    # 将数据库参数与问答服务的环境变量分开，发布密钥不进入常驻进程。
     child = {k:v for k,v in os.environ.items() if not k.upper().startswith(('DB_','MYSQL_','POLICY_'))}
     with (LOG/filename).open("ab") as log:
         p = sp.Popen(cmd,stdout=log,stderr=log,env={**child,**env},cwd=cwd,creationflags=CREATE)
@@ -185,18 +184,26 @@ def process(cmd, env, port, health, filename, cwd=ROOT):
                 p.wait()
 
 
+def rag_configured():
+    return all(os.getenv('POLICY_'+k) for k in ('QDRANT_URL','EMBEDDING_BASE_URL','EMBEDDING_MODEL'))
+
+
 def rag():
-    env = {'POLICY_INDEX':str(HOME/'clauses.json')}
-    if MODEL.is_file():
-        env['POLICY_MODEL'] = str(MODEL)
+    if not rag_configured():
+        raise RuntimeError('请先配置 Qdrant 与 Embedding 并发布条款。详见 scripts/policy/README.md')
+    keys = ['QDRANT_URL','QDRANT_COLLECTION','QDRANT_API_KEY','EMBEDDING_QUERY_PREFIX','EMBEDDING_DOCUMENT_PREFIX']
+    keys += [name+'_'+key for name in ('EMBEDDING','CHAT','RERANK') for key in ('BASE_URL','API_KEY','MODEL')]
+    env = {'POLICY_'+k:os.environ['POLICY_'+k] for k in keys if 'POLICY_'+k in os.environ}
     return process([shutil.which('node') or 'node','serve.mjs'],env,18084,'/health','rag.log',HERE/'rag')
 
 
-def app(db, port=18083, admin=None):
+def app(db, port=18083, admin=None, questions=False):
     jar = next((ROOT/'backend/target').glob('*.jar'),None)
     if not jar or not (ROOT/'frontend/dist/index.html').is_file():
         raise RuntimeError("请先打包后端并构建前端")
     env = dict(DB_URL=db.url,DB_USERNAME=db.username,DB_PASSWORD=db.password,SERVER_PORT=str(port))
+    if questions:
+        env['POLICY_PREVIEW_QA']='true'
     if db.isolated:
         env.update(POLICY_ADMIN_KEY=admin or secrets.token_hex(20),POLICY_TEST_DB=db.schema)
     java = Path(os.environ['JAVA_HOME'])/'bin/java.exe' if os.getenv('JAVA_HOME') else 'java'
@@ -223,11 +230,14 @@ def main():
     with ExitStack() as stack:
         if args.demo:
             db = authorize_test(db)
+        questions = False
+        if rag_configured():
             try:
                 stack.enter_context(rag())
-            except (OSError,RuntimeError) as err:
-                print('问答未启动，仍可投保和查询。',err)
-        stack.enter_context(app(db))
+                questions = True
+            except (OSError,RuntimeError,TimeoutError) as err:
+                print('问答服务启动失败，其他功能可继续使用。',err)
+        stack.enter_context(app(db,questions=questions))
         url = 'http://127.0.0.1:18083/policies'
         print('隔离投保演示' if db.isolated else '远端航班只读预览',url,flush=True)
         if not args.no_browser:

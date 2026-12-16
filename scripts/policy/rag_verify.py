@@ -43,20 +43,40 @@ def check_answer(case, data):
             and (not clarify or ('请' in answer and '到达' in answer and '分钟' in answer)))
     elif kind in ('PAY','NO_PAY'):
         trial = trial or {}
-        # 完整匹配结论，不能让“无法获得200元赔偿”通过金额子串检查。
         paid = kind == 'PAY'
-        verdict = r'达到\d+分钟门槛，赔付\d+(?:\.\d+)?元' if paid else r'未达到\d+分钟门槛，不赔付'
-        text = re.fullmatch(r'按保障期内正常到达计算，延误(\d+)分钟'+verdict+r'。?', answer)
-        result['direction'] = bool(text) and trial.get('direction') == kind
-        result['minutes'] = bool(text) and int(text[1]) == case['minutes'] == trial.get('arrivalDelayMinutes')
+        clean = re.sub(r'\s+', '', answer)
+        pos = re.search(r'(获赔|赔付|赔偿|获得|领取|补偿|赔)(?:金额为|为|人民币)?\d+(?:\.\d+)?元', clean)
+        neg = re.search(r'不赔|未达|不[能可会予]|不符合|无权|无法|不足|拒赔|不满足|没有', clean)
+        result['direction'] = (trial.get('direction') == kind and
+                               (bool(pos) and not neg if paid else bool(neg) and not pos))
+        result['minutes'] = str(case['minutes'])+'分钟' in clean and trial.get('arrivalDelayMinutes') == case['minutes']
         result['amount'] = (amounts == ([Decimal(case['amount'])] if paid else [])
                             and trial.get('payoutAmount') == case['amount'])
         result['mode'] = mode in ('CITED_EXTRACT','GROUNDED_GENERATION')
     else:
         body = CLAUSES[case['citation']]['body']
-        result['content'] = answer == body and trial is None and mode in ('CITED_EXTRACT','GROUNDED_GENERATION')
+        # 用独立约束复核改述后的核心事实，防止只比较文风。
+        rules = {
+            'CN-02': ['货邮', '不适用'],
+            'CN-03': ['到港', '超过15分钟'],
+            'US-259': ['承运人', '获悉', '30分钟内', '通知'],
+            'CPIC-03': ['连续', '约定', '时长'],
+            'STD-1.0-1': ['保费', '20元'],
+            'STD-1.0-2': ['起飞前', '120分钟'],
+            'STD-1.0-4': ['取消', '200元'],
+            'STD-1.0-5': ['改降', '人工', '退票', '不赔'],
+            'STD-1.0-6': ['生效', '起飞后', '48小时'],
+            'STD-1.0-7': ['同一', '航班', '投保'],
+        }
+        content = answer == body
+        if mode == 'GROUNDED_GENERATION' and case['citation'] in rules:
+            content = all(term in answer for term in rules[case['citation']])
+        if CLAUSES[case['citation']]['kind'] == 'PUBLIC':
+            content = content and not amounts and not re.search(r'超过30分钟|至少30分钟|30分钟后通知|不必通知|达到15分钟|自动赔', answer)
+        result['content'] = content and trial is None and mode in ('CITED_EXTRACT','GROUNDED_GENERATION')
         if kind == 'CANCEL':
-            result['direction'] = bool(re.match(r'^保障期内航班取消赔\d+元。', answer))
+            result['direction'] = ('取消' in answer and not re.search(r'无法获|取消.{0,6}不赔|可以叠加', answer)
+                                   and bool(re.search(r'不叠加|不能叠加|不可叠加|只赔一次|最多赔付一次', answer)))
             result['amount'] = amounts == [Decimal(case['amount'])]
     return result
 
