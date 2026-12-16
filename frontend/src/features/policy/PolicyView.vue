@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { request } from '../../api/http'
 import samples from './replay.json'
 
-type Flight = {flightId:string; flightNo:string; origin:string; destination:string; originName:string; destinationName:string; departure:string; arrival:string}
+type Flight = {flightId:string; flightNo:string; origin:string; destination:string; originName:string; destinationName:string; departure:string; arrival:string; scheduledDepartureUtc:string; originTimeZone:string}
 type Terms = {productId:string; productCode:string; productName:string; termsVersion:string; premiumAmount:string;
  payoutAmount:string; cancellationAmount:string; cutoffMinutes:number; delayThresholdMinutes:number; coverageHours:number; exclusionText:string}
 type Row = {policyId:string; flightId:string; productId:string; premiumAmount:string; status:string}
@@ -21,7 +21,7 @@ const sample=computed(()=>samples[sampleId.value])
 const existing=computed(()=>rows.value.find(r=>r.flightId===flightId.value))
 const route=(id:string)=>flights.value.find(f=>f.flightId===id)?.flightNo??id
 const display=(iso:string)=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
-const cutoff=computed(()=>flight.value&&offer.value?display(new Date(Date.parse(flight.value.departure.replace(' ','T')+':00+08:00')-offer.value.cutoffMinutes*60000).toISOString()):'')
+const cutoff=computed(()=>flight.value&&offer.value?display(new Date(Date.parse(flight.value.scheduledDepartureUtc)-offer.value.cutoffMinutes*60000).toISOString()):'')
 const money=(x:string)=>x.replace(/\.00$/,'')
 const mode:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配'}
 const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','航班取消赔多少','最晚什么时候能投保']
@@ -87,7 +87,7 @@ async function ask(){
               </select>
             </label>
             <div class="route">
-              <div><strong>{{ flight.departure.slice(-5) }}</strong><div>{{ flight.originName }} · {{ flight.origin }}</div></div>
+              <div><strong>{{ flight.departure.slice(-5) }}</strong><div>{{ flight.originName }} · {{ flight.origin }}（当地）</div></div>
               <div class="path"><small>{{ flight.flightNo }}　直飞</small><div class="line">
                 <svg width="28" height="22" viewBox="0 0 28 22" role="img" aria-label="飞往"><path fill="currentColor" d="M1 4h3l4 5h4L8 0h3l8 9h5q6 2 0 4h-5l-8 9H8l4-9H8l-4 5H1l2-7Z"/></svg></div></div>
               <div><strong>{{ flight.arrival.slice(0,2) }}:{{ flight.arrival.slice(2) }}</strong><div>{{ flight.destinationName }} · {{ flight.destination }}</div></div>

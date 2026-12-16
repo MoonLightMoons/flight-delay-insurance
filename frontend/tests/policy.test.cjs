@@ -83,3 +83,11 @@ test('无计划航班时显示空状态并隐藏支付操作',async t=>{
   assert.match(await page.locator('.desk section').innerText(),/没有可用的航班|暂无可投保航班/)
   assert.equal(await page.getByText('确认投保并支付').count(),0)
 })
+
+test('ATL 09:00 当地起飞，冬季和夏令时的北京时间截止分别为 20:00 和 19:00',async t=>{
+  const page=await pageFor(t,[winter,summer])
+  const limit=page.locator('.cut')
+  assert.match(await limit.innerText(),/2027\/1\/15 20:00:00.*北京时间/)
+  await page.getByLabel('航班',{exact:true}).selectOption('205')
+  assert.match(await limit.innerText(),/2027\/7\/15 19:00:00.*北京时间/)
+})

@@ -109,16 +109,7 @@ public class PolicyController {
     }
     @GetMapping("/api/policy-demo") @ResponseBody
     public ApiResponse<?> demo() {
-        var flights=db.queryForList("""
-            SELECT CAST(i.flight_id AS CHAR) flightId,CONCAT(c.bts_carrier_code,i.flight_number) flightNo,
-            a.airport_code origin,b.airport_code destination,a.airport_name originName,b.airport_name destinationName,
-            DATE_FORMAT(i.scheduled_departure_local,'%Y-%m-%d %H:%i') departure,
-            LPAD(s.scheduled_arrival_hhmm,4,'0') arrival
-            FROM flight_identity i JOIN carrier c ON c.carrier_id=i.carrier_id
-            JOIN airport a ON a.airport_id=i.origin_airport_id JOIN airport b ON b.airport_id=i.destination_airport_id
-            JOIN flight_schedule s ON s.flight_id=i.flight_id AND s.flight_date=i.flight_date
-            WHERE i.data_source='SIMULATED' AND s.status='SCHEDULED' ORDER BY i.flight_id LIMIT 50
-            """);
+        var flights=PolicyFlights.available(db);
         var account=db.queryForMap("""
             SELECT p.display_name AS name, CAST(w.balance_amount AS CHAR) AS balance,
             CAST(r.balance_amount AS CHAR) AS reserve,
