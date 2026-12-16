@@ -93,7 +93,7 @@ erDiagram
 
 ## 5　接口契约与示例
 
-基础路径 `/api`。Content-Type 为 application/json。ID 是正十进制字符串，时间是 UTC ISO 8601。成功外壳 `{"code":0,"message":"OK","data":...}`，失败示例 `{"code":409,"message":"本航班已投保，请查看原保单","data":null}`。请求中不传旅客 ID、保费或准备金覆盖值。默认的 `policy-preview` 仅返回公共模拟航班。经核对的隔离库使用 `policy-demo`，绑定演示旅客 1，管理密钥由启动脚本为单次运行生成。正式联调改由统一认证提供身份。
+基础路径 `/api`。Content-Type 为 application/json。ID 是正十进制字符串，时间是 UTC ISO 8601。成功外壳 `{"code":0,"message":"OK","data":...}`，失败示例 `{"code":409,"message":"本航班已投保，请查看原保单","data":null}`。请求中不传旅客 ID、保费或准备金覆盖值。默认的 `policy-preview` 只读取公共模拟航班，配置条款服务后还可查询所选航班的投保规则。经核对的隔离库使用 `policy-demo`，绑定演示旅客 1，管理密钥由启动脚本为单次运行生成。正式联调改由统一认证提供身份。
 
 |接口|输入|返回 data 与错误|
 |---|---|---|
@@ -103,8 +103,8 @@ erDiagram
 |POST /policies|必填头 Idempotency-Key 为 UUID，正文见下|签发详情。请求无效 400，旅客停用 403，记录缺失 404，重复、非计划、超时或余额不足 409，写入失败 500，锁重试耗尽 503|
 |GET /policies|page、pageSize 同上，dateFrom 含、dateTo 不含，均为 UTC 日期。sortBy 仅 createdAt，sortOrder 为 asc 或默认 desc|按创建时间和保单号稳定排序，非法范围 400|
 |GET /policies/{policyId}|仅本人|详情及 termsSnapshot，缺失和越权同为 404|
-|POST /policy-questions|question 与 productId 或 policyId 二选一|[问答契约](../ai/rag-sources.md)|
-|GET /policy-demo|计划中的模拟航班|只读预览返回 readOnly=true 和 flights，隔离投保模式另提供 account 对账信息|
+|POST /policy-questions|必填 question。只读预览传 flightId，隔离库传 productId 和可选 flightId，或单独传 policyId|返回回答、引用列表及可选的航班事实和试算结果。[问答契约](../ai/rag-sources.md)|
+|GET /policy-demo|计划中的模拟航班|只读预览返回 readOnly=true、questionsEnabled 和 flights，隔离投保模式另提供 account 对账信息|
 
 航班接口同时提供机场当地的 `departure`、始发机场 `originTimeZone` 和 ISO 8601 的 `scheduledDepartureUtc`。[航班列表](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyFlights.java)和签发服务共同调用 [PolicyRule.utc](../../backend/src/main/java/com/flightdelayinsurance/module/policy/service/PolicyRule.java)。时区未知或夏令时造成当地时刻不存在或重复时，列表排除该行，签发校验也拒绝受理。出发和到达时间按机场当地时间展示。截止时刻由 UTC 起飞时间减去所选产品的 `cutoffMinutes`，按 `Asia/Shanghai` 格式化。
 
@@ -135,6 +135,12 @@ GET /api/policies/1
 {"code":0,"message":"OK","data":{"page":1,"pageSize":20,"total":1,"items":[
  {"policyId":"1","flightId":"1","productId":"2","status":"ACTIVE","premiumAmount":"20.00","createdAt":"2026-12-14T17:32:06.157000Z"}]}}
 ```
+
+### 5.1　保单与航班联合问答
+
+- 投保前按 productId 读取产品版本、保费、投保提前量和保障规则。选中航班后，[查询语句](../../backend/src/main/java/com/flightdelayinsurance/module/policy/mapper/PolicyMapper.java)按 flight_id 找到航班标识，以 flight_date、flight_id 和 data_source 关联航班计划，并读取起飞机场时区。共享库的[只读入口](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/FlightPreviewController.java)只使用可选的模拟航班和课程标准版 1.0。
+- 投保后根据当前旅客与 policyId 找回签发快照。保单已绑定航班，客户端不能另传 flightId。已到达航班以 actual_arrival_at_utc 为事件时间，其余事件按航班号对应的 flight_id、版本和状态关联运行日志。事件须满足 effectiveAt ≤ 事件时间 < expiresAt。已到期保单仍可回查保障期内发生的到达事件。
+- [问答服务](../../scripts/policy/rag/answer.mjs)依产品和版本选取证据。确定时长与条款参数由程序试算。一般条款、法规和多条比较在页面分别展示出处。例子与实测范围见[联合问答记录](../sql-evidence/policy/joint-cases.json)。
 
 ## 6　团队接入
 
