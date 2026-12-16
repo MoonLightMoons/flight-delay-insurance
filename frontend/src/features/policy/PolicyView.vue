@@ -23,7 +23,7 @@ const route=(id:string)=>flights.value.find(f=>f.flightId===id)?.flightNo??id
 const display=(iso:string)=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
 const cutoff=computed(()=>flight.value&&offer.value?display(new Date(Date.parse(flight.value.scheduledDepartureUtc)-offer.value.cutoffMinutes*60000).toISOString()):'')
 const money=(x:string)=>x.replace(/\.00$/,'')
-const mode:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配'}
+const mode:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充时长'}
 const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','航班取消赔多少','最晚什么时候能投保']
 let turn=0
 watch([activeTab,flightId,productId,detail],()=>{reply.value=undefined; turn++})
