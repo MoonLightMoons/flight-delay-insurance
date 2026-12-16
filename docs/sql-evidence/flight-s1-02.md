@@ -115,6 +115,12 @@ WHERE f.origin_airport_id = (SELECT airport_id FROM airport WHERE bts_airport_id
 
 在全量主库查询 2025 年 12 月 ATL → MIA。两种查询条件与结果相同，均返回 587 条 BTS 航班的统计，平均到达延误为 13.3752 分钟。用 `EXPLAIN` 核对分区和索引，再用 `EXPLAIN ANALYZE` 交替各执行 5 次，记录服务端聚合节点完成耗时。[航线查询与对照 SQL](../../sql/optimization/flight-bts-route-explain.sql)
 
+从仓库根目录打开 MySQL 8.4 客户端，通过 SSL 连接已导入该月数据的团队库，执行以下命令即可复现。脚本先输出两种方案的分区与索引，再依次实际运行两种查询并输出各自的扫描行数与耗时。复现表中中位数时运行脚本 5 次，取各方案聚合节点完成耗时的中位数。
+
+```sql
+source sql/optimization/flight-bts-route-explain.sql
+```
+
 | 执行方式 | 分区 | 索引与访问方式 | 估计扫描行数 | 实际扫描行数 | 耗时中位数 |
 | --- | --- | --- | ---: | ---: | ---: |
 | 禁用航线索引 | `p202512` | `PRIMARY`，`range` | 288,984 | 582,304 | 205.00 毫秒 |
