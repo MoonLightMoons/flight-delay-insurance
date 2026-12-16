@@ -1,0 +1,44 @@
+[
+  {
+    "date": "2024-01-11",
+    "flight": "9E4802",
+    "route": "LGA → MCI",
+    "minutes": 0,
+    "cancelled": false
+  },
+  {
+    "date": "2024-01-29",
+    "flight": "9E4978",
+    "route": "ECP → ATL",
+    "minutes": 119,
+    "cancelled": false
+  },
+  {
+    "date": "2024-01-19",
+    "flight": "9E4918",
+    "route": "EYW → ATL",
+    "minutes": 120,
+    "cancelled": false
+  },
+  {
+    "date": "2024-01-09",
+    "flight": "9E4912",
+    "route": "DHN → ATL",
+    "minutes": 150,
+    "cancelled": false
+  },
+  {
+    "date": "2024-01-16",
+    "flight": "9E4828",
+    "route": "LGA → RDU",
+    "minutes": 180,
+    "cancelled": false
+  },
+  {
+    "date": "2024-01-16",
+    "flight": "9E4801",
+    "route": "LGA → OMA",
+    "minutes": null,
+    "cancelled": true
+  }
+]

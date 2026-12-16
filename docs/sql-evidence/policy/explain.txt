@@ -1,0 +1,15 @@
+VERSION()	@@server_id
+8.0.45	13373
+rows_actual	passengers
+30000	200
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	insurance_policy	NULL	ref	uk_policy_trip,uk_policy_request	uk_policy_trip	8	const	150	100.00	Using filesort
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	insurance_policy	NULL	ref	uk_policy_trip,uk_policy_request,idx_policy_history	idx_policy_history	8	const	150	100.00	Using index
+EXPLAIN
+-> Filter: (cast(insurance_policy.created_at as date) = '2025-03-09')  (cost=15.7 rows=150) (actual time=0.051..0.0674 rows=1 loops=1)
+    -> Covering index lookup on insurance_policy using idx_policy_history (passenger_id=1)  (cost=15.7 rows=150) (actual time=0.0252..0.0561 rows=150 loops=1)
+
+EXPLAIN
+-> Filter: ((insurance_policy.passenger_id = 1) and (insurance_policy.created_at >= TIMESTAMP'2025-03-09 00:00:00') and (insurance_policy.created_at < TIMESTAMP'2025-03-10 00:00:00'))  (cost=0.46 rows=1) (actual time=0.195..0.198 rows=1 loops=1)
+    -> Covering index range scan on insurance_policy using idx_policy_history over (passenger_id = 1 AND '2025-03-10 00:00:00.000' < created_at <= '2025-03-09 00:00:00.000')  (cost=0.46 rows=1) (actual time=0.0199..0.0227 rows=1 loops=1)

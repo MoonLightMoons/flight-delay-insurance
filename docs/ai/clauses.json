@@ -1,0 +1,313 @@
+{
+  "review": [
+    {
+      "productCode": "BASIC",
+      "productName": "轻享版",
+      "termsVersion": "1.0",
+      "premiumAmount": "10.00",
+      "payoutAmount": "100.00",
+      "cancellationAmount": "100.00",
+      "delayThresholdMinutes": 180,
+      "cutoffMinutes": 120,
+      "coverageHours": 48,
+      "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。"
+    },
+    {
+      "productCode": "STD",
+      "productName": "标准版",
+      "termsVersion": "1.0",
+      "premiumAmount": "20.00",
+      "payoutAmount": "200.00",
+      "cancellationAmount": "200.00",
+      "delayThresholdMinutes": 120,
+      "cutoffMinutes": 120,
+      "coverageHours": 48,
+      "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。"
+    },
+    {
+      "productCode": "PLUS",
+      "productName": "优享版",
+      "termsVersion": "1.0",
+      "premiumAmount": "35.00",
+      "payoutAmount": "300.00",
+      "cancellationAmount": "300.00",
+      "delayThresholdMinutes": 60,
+      "cutoffMinutes": 120,
+      "coverageHours": 48,
+      "exclusionText": "改降或到达数据缺失转人工核验；旅客主动退票不赔。"
+    }
+  ],
+  "entries": [
+    {
+      "id": "CN-02",
+      "title": "《航班正常管理规定》",
+      "version": "交通运输部令2016年第56号",
+      "article": "第二条",
+      "tags": "适用范围 中国 境内 港澳台 外国承运人 货邮",
+      "body": "适用范围涉及国内承运人等主体。外国承运人和港澳台承运人还要看始发地或经停地。货邮航班不适用。",
+      "url": "https://xxgk.mot.gov.cn/gz/202112/t20211227_3633426.html",
+      "kind": "PUBLIC"
+    },
+    {
+      "id": "CN-03",
+      "title": "《航班正常管理规定》",
+      "version": "交通运输部令2016年第56号",
+      "article": "第三条第（二）项",
+      "tags": "中国 民航 规定 航班延误 定义 15分钟 到港 挡轮挡",
+      "body": "该项以到港挡轮挡时间为准，实际比计划晚超过15分钟才属于该条定义的航班延误。保险触发条件另查具体条款。",
+      "url": "https://xxgk.mot.gov.cn/gz/202112/t20211227_3633426.html",
+      "kind": "PUBLIC"
+    },
+    {
+      "id": "US-259",
+      "title": "14 CFR §259.8",
+      "version": "2025 年版",
+      "article": "§259.8(a)",
+      "tags": "美国 航班 通知 旅客 取消 改降 延误 状态 何时 通报",
+      "body": "该条要求适用的承运人在获悉规定范围内的航班状态变动后30分钟内通知旅客。此处的时间用于通知义务。",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title14-vol4/pdf/CFR-2025-title14-vol4-sec259-8.pdf",
+      "kind": "PUBLIC"
+    },
+    {
+      "id": "CPIC-03",
+      "title": "中国太平洋财产保险《附加航班延误保险条款》",
+      "version": "公开 PDF 第 1 页，无明示版号",
+      "article": "第三条",
+      "tags": "太平洋 财险 真实 条款 保险责任 合同 约定",
+      "body": "该条列明承保原因，延误需连续达到保单约定时长。保险责任及计算方式以该合同原文为准。",
+      "url": "https://www.cpic.com.cn/upload/Attach/mrbj/fjhbywbx.pdf",
+      "kind": "PUBLIC"
+    },
+    {
+      "id": "BASIC-1.0-1",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第1条",
+      "tags": "保费 价格 购买 多少钱 费用 扣款 钱包",
+      "body": "轻享版每份保费10元，支付时从旅客钱包扣款。",
+      "url": "clauses.json#BASIC-1.0-1"
+    },
+    {
+      "id": "BASIC-1.0-2",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第2条",
+      "tags": "投保 截止 时间 起飞前 最晚 提前 购买 几小时",
+      "body": "仅限计划航班。须在计划起飞前120分钟的截止时刻之前完成投保，恰好到点不再受理。",
+      "url": "clauses.json#BASIC-1.0-2"
+    },
+    {
+      "id": "BASIC-1.0-3",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第3条",
+      "tags": "到达 延误 晚到 晚点 多久 门槛 赔付 赔多少 分钟 到港",
+      "body": "轻享版在保障期内到达延误满180分钟赔100元，不足180分钟不赔。以到达延误分钟数为准。",
+      "url": "clauses.json#BASIC-1.0-3"
+    },
+    {
+      "id": "BASIC-1.0-4",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第4条",
+      "tags": "航班 取消 航司 停飞 叠加 重复赔",
+      "body": "保障期内航班取消赔100元。取消与到达延误不叠加，同一保单最多赔付一次。",
+      "url": "clauses.json#BASIC-1.0-4"
+    },
+    {
+      "id": "BASIC-1.0-5",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第5条",
+      "tags": "免责 改降 备降 缺失 主动 退票 人工 核验",
+      "body": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+      "url": "clauses.json#BASIC-1.0-5"
+    },
+    {
+      "id": "BASIC-1.0-6",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第6条",
+      "tags": "生效 失效 有效期 起止时间 保障期限",
+      "body": "保单支付成功并生效后开始保障，到计划起飞后48小时截止，含起点、不含终点。按事件发生时间判断。",
+      "url": "clauses.json#BASIC-1.0-6"
+    },
+    {
+      "id": "BASIC-1.0-7",
+      "kind": "SIM",
+      "title": "模拟航延险·轻享版",
+      "version": "1.0",
+      "productCode": "BASIC",
+      "article": "第7条",
+      "tags": "重复 投保 换产品 一份 同一个 航班 两份",
+      "body": "同一旅客对同一航班仅能投保一次，换产品也不能再次投保。",
+      "url": "clauses.json#BASIC-1.0-7"
+    },
+    {
+      "id": "STD-1.0-1",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第1条",
+      "tags": "保费 价格 购买 多少钱 费用 扣款 钱包",
+      "body": "标准版每份保费20元，支付时从旅客钱包扣款。",
+      "url": "clauses.json#STD-1.0-1"
+    },
+    {
+      "id": "STD-1.0-2",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第2条",
+      "tags": "投保 截止 时间 起飞前 最晚 提前 购买 几小时",
+      "body": "仅限计划航班。须在计划起飞前120分钟的截止时刻之前完成投保，恰好到点不再受理。",
+      "url": "clauses.json#STD-1.0-2"
+    },
+    {
+      "id": "STD-1.0-3",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第3条",
+      "tags": "到达 延误 晚到 晚点 多久 门槛 赔付 赔多少 分钟 到港",
+      "body": "标准版在保障期内到达延误满120分钟赔200元，不足120分钟不赔。以到达延误分钟数为准。",
+      "url": "clauses.json#STD-1.0-3"
+    },
+    {
+      "id": "STD-1.0-4",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第4条",
+      "tags": "航班 取消 航司 停飞 叠加 重复赔",
+      "body": "保障期内航班取消赔200元。取消与到达延误不叠加，同一保单最多赔付一次。",
+      "url": "clauses.json#STD-1.0-4"
+    },
+    {
+      "id": "STD-1.0-5",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第5条",
+      "tags": "免责 改降 备降 缺失 主动 退票 人工 核验",
+      "body": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+      "url": "clauses.json#STD-1.0-5"
+    },
+    {
+      "id": "STD-1.0-6",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第6条",
+      "tags": "生效 失效 有效期 起止时间 保障期限",
+      "body": "保单支付成功并生效后开始保障，到计划起飞后48小时截止，含起点、不含终点。按事件发生时间判断。",
+      "url": "clauses.json#STD-1.0-6"
+    },
+    {
+      "id": "STD-1.0-7",
+      "kind": "SIM",
+      "title": "模拟航延险·标准版",
+      "version": "1.0",
+      "productCode": "STD",
+      "article": "第7条",
+      "tags": "重复 投保 换产品 一份 同一个 航班 两份",
+      "body": "同一旅客对同一航班仅能投保一次，换产品也不能再次投保。",
+      "url": "clauses.json#STD-1.0-7"
+    },
+    {
+      "id": "PLUS-1.0-1",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第1条",
+      "tags": "保费 价格 购买 多少钱 费用 扣款 钱包",
+      "body": "优享版每份保费35元，支付时从旅客钱包扣款。",
+      "url": "clauses.json#PLUS-1.0-1"
+    },
+    {
+      "id": "PLUS-1.0-2",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第2条",
+      "tags": "投保 截止 时间 起飞前 最晚 提前 购买 几小时",
+      "body": "仅限计划航班。须在计划起飞前120分钟的截止时刻之前完成投保，恰好到点不再受理。",
+      "url": "clauses.json#PLUS-1.0-2"
+    },
+    {
+      "id": "PLUS-1.0-3",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第3条",
+      "tags": "到达 延误 晚到 晚点 多久 门槛 赔付 赔多少 分钟 到港",
+      "body": "优享版在保障期内到达延误满60分钟赔300元，不足60分钟不赔。以到达延误分钟数为准。",
+      "url": "clauses.json#PLUS-1.0-3"
+    },
+    {
+      "id": "PLUS-1.0-4",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第4条",
+      "tags": "航班 取消 航司 停飞 叠加 重复赔",
+      "body": "保障期内航班取消赔300元。取消与到达延误不叠加，同一保单最多赔付一次。",
+      "url": "clauses.json#PLUS-1.0-4"
+    },
+    {
+      "id": "PLUS-1.0-5",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第5条",
+      "tags": "免责 改降 备降 缺失 主动 退票 人工 核验",
+      "body": "改降或到达数据缺失转人工核验；旅客主动退票不赔。",
+      "url": "clauses.json#PLUS-1.0-5"
+    },
+    {
+      "id": "PLUS-1.0-6",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第6条",
+      "tags": "生效 失效 有效期 起止时间 保障期限",
+      "body": "保单支付成功并生效后开始保障，到计划起飞后48小时截止，含起点、不含终点。按事件发生时间判断。",
+      "url": "clauses.json#PLUS-1.0-6"
+    },
+    {
+      "id": "PLUS-1.0-7",
+      "kind": "SIM",
+      "title": "模拟航延险·优享版",
+      "version": "1.0",
+      "productCode": "PLUS",
+      "article": "第7条",
+      "tags": "重复 投保 换产品 一份 同一个 航班 两份",
+      "body": "同一旅客对同一航班仅能投保一次，换产品也不能再次投保。",
+      "url": "clauses.json#PLUS-1.0-7"
+    }
+  ]
+}

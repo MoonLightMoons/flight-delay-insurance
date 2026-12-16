@@ -1,0 +1,67 @@
+DATABASE()	VERSION()	@@transaction_isolation
+s103_qa_20261215013156	8.0.45	REPEATABLE-READ
+Variable_name	Value
+Ssl_version	TLSv1.3
+base_tables
+13
+total	bts_rows	simulated_rows
+18	1	17
+policies	distinct_trips
+4	4
+Table	Create Table
+insurance_policy	CREATE TABLE `insurance_policy` (
+  `policy_id` bigint NOT NULL AUTO_INCREMENT,
+  `passenger_id` bigint NOT NULL,
+  `flight_id` bigint NOT NULL,
+  `product_id` bigint NOT NULL,
+  `reserve_id` bigint NOT NULL,
+  `request_id` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `request_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `premium_amount` decimal(19,2) NOT NULL,
+  `currency` char(3) COLLATE utf8mb4_0900_as_cs NOT NULL,
+  `terms_snapshot` json NOT NULL,
+  `created_at` datetime(3) NOT NULL,
+  `effective_at` datetime(3) DEFAULT NULL,
+  `expires_at` datetime(3) NOT NULL,
+  `status` varchar(12) COLLATE utf8mb4_0900_as_cs NOT NULL DEFAULT 'PENDING',
+  PRIMARY KEY (`policy_id`),
+  UNIQUE KEY `uk_policy_trip` (`passenger_id`,`flight_id`),
+  UNIQUE KEY `uk_policy_request` (`passenger_id`,`request_id`),
+  KEY `idx_policy_history` (`passenger_id`,`created_at` DESC,`policy_id` DESC,`flight_id`,`product_id`,`status`,`premium_amount`),
+  KEY `fk_policy_flight` (`flight_id`),
+  KEY `fk_policy_product` (`product_id`),
+  KEY `fk_policy_reserve` (`reserve_id`),
+  CONSTRAINT `fk_policy_flight` FOREIGN KEY (`flight_id`) REFERENCES `flight_identity` (`flight_id`),
+  CONSTRAINT `fk_policy_passenger` FOREIGN KEY (`passenger_id`) REFERENCES `passenger` (`passenger_id`),
+  CONSTRAINT `fk_policy_product` FOREIGN KEY (`product_id`) REFERENCES `insurance_product` (`product_id`),
+  CONSTRAINT `fk_policy_reserve` FOREIGN KEY (`reserve_id`) REFERENCES `insurance_reserve` (`reserve_id`),
+  CONSTRAINT `ck_policy_dates` CHECK (((`expires_at` > `created_at`) and (((`status` = _utf8mb4'PENDING') and (`effective_at` is null)) or ((`status` in (_utf8mb4'ACTIVE',_utf8mb4'EXPIRED',_utf8mb4'CANCELLED')) and (`effective_at` is not null) and (`effective_at` >= `created_at`) and (`effective_at` < `expires_at`))))),
+  CONSTRAINT `ck_policy_money` CHECK (((`premium_amount` > 0) and (`currency` = _utf8mb4'CNY'))),
+  CONSTRAINT `ck_policy_snapshot` CHECK (((json_type(`terms_snapshot`) = _utf8mb4'OBJECT') and (json_contains_path(`terms_snapshot`,_utf8mb4'all',_utf8mb4'$.productId',_utf8mb4'$.reserveId',_utf8mb4'$.termsVersion',_utf8mb4'$.premiumAmount',_utf8mb4'$.currency',_utf8mb4'$.delayThresholdMinutes',_utf8mb4'$.payoutAmount',_utf8mb4'$.cancellationAmount',_utf8mb4'$.exclusionText',_utf8mb4'$.cutoffMinutes',_utf8mb4'$.coverageHours',_utf8mb4'$.metric',_utf8mb4'$.scheduledDepartureUtc') = 1) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.premiumAmount')) = cast(`premium_amount` as char charset utf8mb4)) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.currency')) = `currency`) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.productId')) = cast(`product_id` as char charset utf8mb4)) and (json_unquote(json_extract(`terms_snapshot`,_utf8mb4'$.reserveId')) = cast(`reserve_id` as char charset utf8mb4))))
+) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs
+Table	Non_unique	Key_name	Seq_in_index	Column_name	Collation	Cardinality	Sub_part	Packed	Null	Index_type	Comment	Index_comment	Visible	Expression
+insurance_policy	0	PRIMARY	1	policy_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	0	uk_policy_trip	1	passenger_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	0	uk_policy_trip	2	flight_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	0	uk_policy_request	1	passenger_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	0	uk_policy_request	2	request_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	1	passenger_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	2	created_at	D	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	3	policy_id	D	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	4	flight_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	5	product_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	6	status	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	idx_policy_history	7	premium_amount	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	fk_policy_flight	1	flight_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	fk_policy_product	1	product_id	A	1	NULL	NULL		BTREE			YES	NULL
+insurance_policy	1	fk_policy_reserve	1	reserve_id	A	1	NULL	NULL		BTREE			YES	NULL
+policy_id	passenger_id	flight_id	flight_date	flight_number	flight_status	product_id	version_at_issue	threshold_at_issue	premium_amount	status	transaction_id	amount	business_type
+7	1	4	2026-12-18	6105	SCHEDULED	1	1.0	180	10.00	ACTIVE	4	10.00	PREMIUM
+6	1	3	2026-12-17	6104	SCHEDULED	1	1.0	180	10.00	ACTIVE	3	10.00	PREMIUM
+5	2	1	2026-12-17	6102	SCHEDULED	2	1.0	120	20.00	PENDING	NULL	NULL	NULL
+1	1	1	2026-12-17	6102	SCHEDULED	2	1.0	120	20.00	ACTIVE	1	20.00	PREMIUM
+passenger_id	balance_amount	currency
+1	460.00	CNY
+2	0.00	CNY
+reserve_id	balance_amount	currency
+1	100040.00	CNY

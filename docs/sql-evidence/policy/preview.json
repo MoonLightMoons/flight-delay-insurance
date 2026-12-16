@@ -1,0 +1,29 @@
+{
+  "readOnly": true,
+  "flights": [
+    {
+      "flightId": "1024",
+      "flightNo": "AA9901",
+      "origin": "ATL",
+      "destination": "MIA",
+      "originName": "Hartsfield-Jackson Atlanta International",
+      "destinationName": "Miami International",
+      "departure": "2026-12-30 09:00",
+      "originTimeZone": "America/New_York",
+      "arrival": "1100",
+      "scheduledDepartureUtc": "2026-12-30T14:00:00Z"
+    },
+    {
+      "flightId": "1025",
+      "flightNo": "AA9902",
+      "origin": "MIA",
+      "destination": "ATL",
+      "originName": "Miami International",
+      "destinationName": "Hartsfield-Jackson Atlanta International",
+      "departure": "2026-12-30 14:00",
+      "originTimeZone": "America/New_York",
+      "arrival": "1600",
+      "scheduledDepartureUtc": "2026-12-30T19:00:00Z"
+    }
+  ]
+}
