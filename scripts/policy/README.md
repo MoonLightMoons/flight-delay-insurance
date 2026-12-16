@@ -68,7 +68,7 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 
 - 两个服务可用不同地址、密钥和模型。嵌入模型如需专用前缀，分别设置 `POLICY_EMBEDDING_QUERY_PREFIX`、`POLICY_EMBEDDING_DOCUMENT_PREFIX`，保留词尾空格。建库和查询使用相同设置。更换模型、版本或维度时切换集合，验证后再更新部署配置。
 - 可选重排服务使用 `POLICY_RERANK_BASE_URL`、`POLICY_RERANK_MODEL`、`POLICY_RERANK_API_KEY`。约定 POST /rerank 接受 model、query、documents、top_n，按相关度返回 results[].index。错误、超时、重复或越界编号均回退至 RRF。本轮基线关闭该服务。
-- 聊天服务可选。兼容端点需支持结构化输出或 JSON 对象。接口超时或内容未通过校验时展示审核原文和规则试算。只有日常服务收到用户问题，发布命令只向 Embedding 服务发送审核资料。请勿在问题中输入账号或个人信息。
+- 聊天服务可选。金额试算由服务端直接返回，只有条款解释使用对话模型。兼容端点需支持结构化输出或 JSON 对象。接口超时或内容未通过校验时展示审核原文和规则试算。只有日常服务收到用户问题，发布命令只向 Embedding 服务发送审核资料。请勿在问题中输入账号或个人信息。
 
 ### 3.2　资料发布
 
@@ -118,9 +118,26 @@ $env:POLICY_QDRANT_URL = 'http://127.0.0.1:6333'
 $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 ```
 
-## 4　S1-05 分配隔离库后执行
+## 4　共享库小样本投保
 
-**截至 2026-12-16，S1-03 尚未取得指定的隔离库。** 以下内容供数据库负责人和投保模块联调使用。共享库仅执行第 2 节的只读核对和第 3 节的航班预览问答。
+[小样本脚本](shared_check.py)与[集成测试](../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java)沿用第 1 节的远端连接和第 3 节的问答配置。与数据库负责人核对目标和测试窗口后，在仓库根目录执行。直接运行脚本只打印 DDL，`--prepare` 才创建表。
+
+```powershell
+python scripts/policy/shared_check.py
+$env:POLICY_SMOKE_DB = '<已确认的共享库名>'
+python scripts/policy/shared_check.py --prepare
+python scripts/policy/shared_check.py --run
+```
+
+1. 以 S1-02 一个未来出发日的 AA9901、AA9902 为投保对象，AA9903 用于确认取消状态。航班和机场数据只读。脚本核对 DATABASE()、TLS 和测试表名前缀。首次初始化要求该前缀下没有表或触发器。遇到既有对象会停止，保留现场。
+2. 根据原始投保 DDL 生成 `s103_test_passenger`、`s103_test_insurance_product`、`s103_test_insurance_policy`，另建同前缀的 insurance_reserve、passenger_wallet、fund_transaction 模拟资金表。六张表均带 `S1-03_SMALL_CHECK` 注释。约束和触发器也带前缀，保单外键引用公共 flight_identity。演示旅客为 S1-03-check-01、02。
+3. 运行前检查六张测试表、产品参数、初始余额、空保单和空流水，先向问答服务核验一次标准版 119 分钟的结果。Spring 测试通过 MockMvc 调用投保和问答控制器，余额不足场景另从服务层使用第二位旅客。测试数据源仅替换六张表的标识符，保留原 Mapper 的预编译参数和事务逻辑。
+4. 两个异常用例分别验证零余额及流水写入后由测试支付适配器抛出异常。前后核对钱包、准备金、保单和流水。随后在第一班完成正常投保，换请求号重复投保应返回 409。在第二班同时提交 3 次相同请求号，预期只新增一张保单和一笔流水。最终预期钱包余额 460.00 元、准备金 100040.00 元。
+5. 查询第一张保单的签发快照，用实际 policyId 问五个问题，检查 119 和 120 分钟的假设试算、计划状态未产生实际结论、双条引用和无关问题拒答。成功后保存到 `POLICY_LAB_HOME/evidence/shared-check.json`。脚本拒绝覆盖已有结果，无批量造数、全库清理或压力测试。
+
+## 5　独立环境的扩展实验
+
+下列完整联调使用原始表名和两日种子。锁观察、故障触发器及性能造数仅在指定的独立环境进行。共享库的小样本验证按第 4 节执行。
 
 1. S1-05 确认专用隔离库、账户、TLS、写入时段与权限。仅在该空库内按顺序部署 [S1-02 航班表](../../sql/schema/flight.sql)、[模拟准备金](../../sql/policy/demo/reserve.sql)、[旅客和投保三表及触发器](../../sql/schema/policy.sql)、[模拟钱包、流水及产品](../../sql/policy/demo/sample.sql)。模拟钱包的表注释为 `S1-03_ISOLATED`，正式资金表不使用此标志。
 2. 在隔离库中用 [S1-02 种子脚本](../../sql/seed/flight-policy-fixtures.sql) 准备航班。演示需要一天，完整并发回归需要两天。示例在已选中隔离库的 mysql 客户端中从仓库根目录执行。
