@@ -32,7 +32,8 @@ async function refresh(){
   const [demo,offers,list]=await Promise.all([request<{flights:Flight[];account:Account}>('/policy-demo'),
     request<{items:Terms[]}>('/insurance-products?pageSize=100'),request<{items:Row[]}>('/policies?pageSize=100')])
   account.value=demo.account; flights.value=demo.flights; products.value=offers.items; rows.value=list.items
-  if(!flightId.value) flightId.value=rows.value[0]?.flightId??demo.flights[0]?.flightId
+  // 保单可能属于已经结束的行程。每次刷新都以当前可选航班为准。
+  if(!demo.flights.some(f=>f.flightId===flightId.value)) flightId.value=demo.flights[0]?.flightId??''
   if(!offer.value) productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId
 }
 onMounted(async()=>{try{await refresh(); if(rows.value[0]) detail.value=await request<Policy>('/policies/'+rows.value[0].policyId)}
