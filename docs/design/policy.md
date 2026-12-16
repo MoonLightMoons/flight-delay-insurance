@@ -39,7 +39,7 @@ sequenceDiagram
 |标准版 STD|20.00|≥120 分钟|200.00|200.00|
 |优享版 PLUS|35.00|≥60 分钟|300.00|300.00|
 
-以上为课程自拟示例。保费与赔付金额不来自 BTS 或公开监管条款。所有档次须在计划起飞前 120 分钟的截止时刻之前完成支付。上海虹桥 09:30 起飞，07:29:59.999 可受理，07:30:00.000 截止。投保窗口和赔付门槛是两个字段。
+以上为课程自拟示例。保费与赔付金额不来自 BTS 或公开监管条款。所有档次须在计划起飞前 120 分钟的截止时刻之前完成支付。以 ATL 的 AA9901 为例，当地 09:00 起飞，标准版提前 120 分钟截止。冬季起飞为 14:00 UTC，截止为北京时间 20:00。夏令时起飞为 13:00 UTC，截止为北京时间 19:00。入口校验与扣费完成时均要求严格早于截止时刻。投保窗口和赔付门槛是两个字段。
 
 签发生效时起至原计划起飞后 48 小时止，区间为 [effective_at, expires_at)。保障期内按事件 occurredAt 取值，消息迟到仍检查当时的有效性。ARRIVED 使用带符号的到达延误分钟数 ≥ 快照阈值，CANCELLED 按取消金额，取消与延误最多给付一次。DIVERTED、到达数据缺失转人工。旅客主动退票除外，须有有效退票证据。航班取消与保单取消含义不同。保障期和产品责任均为本模块待联审的模拟设定。
 
@@ -93,7 +93,7 @@ erDiagram
 
 ## 5　接口契约与示例
 
-基础路径 `/api`。Content-Type 为 application/json。ID 是正十进制字符串，时间是 UTC ISO 8601。成功外壳 `{"code":0,"message":"OK","data":...}`，失败示例 `{"code":409,"message":"本航班已投保，请查看原保单","data":null}`。请求中不传旅客 ID、保费或准备金覆盖值。本机 profile 绑定演示旅客 1，管理密钥从启动环境注入，团队协议接入认证主体后移除演示身份。
+基础路径 `/api`。Content-Type 为 application/json。ID 是正十进制字符串，时间是 UTC ISO 8601。成功外壳 `{"code":0,"message":"OK","data":...}`，失败示例 `{"code":409,"message":"本航班已投保，请查看原保单","data":null}`。请求中不传旅客 ID、保费或准备金覆盖值。默认的 `policy-preview` 仅返回公共模拟航班。经核对的隔离库使用 `policy-demo`，绑定演示旅客 1，管理密钥由启动脚本为单次运行生成。正式联调改由统一认证提供身份。
 
 |接口|输入|返回 data 与错误|
 |---|---|---|
@@ -104,7 +104,11 @@ erDiagram
 |GET /policies|page、pageSize 同上，dateFrom 含、dateTo 不含，均为 UTC 日期。sortBy 仅 createdAt，sortOrder 为 asc 或默认 desc|按创建时间和保单号稳定排序，非法范围 400|
 |GET /policies/{policyId}|仅本人|详情及 termsSnapshot，缺失和越权同为 404|
 |POST /policy-questions|question 与 productId 或 policyId 二选一|[问答契约](../ai/rag-sources.md)|
-|GET /policy-demo|仅本地模拟身份|模拟行程与余额对账卡片，正式环境由航班和资金接口接管|
+|GET /policy-demo|计划中的模拟航班|只读预览返回 readOnly=true 和 flights，隔离投保模式另提供 account 对账信息|
+
+航班接口同时提供机场当地的 `departure`、始发机场 `originTimeZone` 和 ISO 8601 的 `scheduledDepartureUtc`。[航班列表](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyFlights.java)和签发服务共同调用 [PolicyRule.utc](../../backend/src/main/java/com/flightdelayinsurance/module/policy/service/PolicyRule.java)。时区未知或夏令时造成当地时刻不存在或重复时，列表排除该行，签发校验也拒绝受理。出发和到达时间按机场当地时间展示。截止时刻由 UTC 起飞时间减去所选产品的 `cutoffMinutes`，按 `Asia/Shanghai` 格式化。
+
+首次打开页面和投保后刷新时，仅在当前可选列表里查找所选 ID。原选择仍有效就保留，失效则选中第一班。列表为空时显示“暂无可投保航班”。已结束行程的保单仍可在“我的保单”中查询。
 
 管理员创建示例，演示请求头 X-Demo-Admin 由测试脚本注入。金额正值要求两位小数，取消额可为零。门槛 1 至 1440 分钟、截止提前量 1 至 10080 分钟、保障 1 至 336 小时，其他必填字段见 [控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)。
 
@@ -114,7 +118,7 @@ erDiagram
  "cutoffMinutes":120,"delayThresholdMinutes":90,"coverageHours":48,"exclusionText":"改降转人工"}
 ```
 
-投保与查询示例。服务运行期间在独立演示库执行。首张保单可点击 [真实请求和完整响应](../sql-evidence/policy/example.json) 查看。
+投保与查询示例沿用[首轮独立演练的请求和响应](../sql-evidence/policy/example.json)。联调时先从当前库的 GET /policy-demo 读取 flightId 并从在售列表读取 productId，使用新的 UUID 发起请求。以下数值只对应首轮样例。
 
 ```http
 POST /api/policies
@@ -134,7 +138,7 @@ GET /api/policies/1
 
 ## 6　团队接入
 
-- S1-01 确认账号到 passenger_id 的可信映射及管理员角色。当前 profile 只供单机评审。
-- S1-02 提供正式 flight.sql 和有时区的模拟 SCHEDULED 数据。演示使用其 72a1d89 提交中的定义，BTS 不开放购买。
+- S1-01 确认账号到 passenger_id 的可信映射及管理员角色。演示身份仅限隔离库。
+- S1-02 的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
 - S1-04 根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
 - S1-05 先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。

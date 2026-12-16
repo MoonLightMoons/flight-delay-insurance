@@ -91,3 +91,11 @@ test('ATL 09:00 当地起飞，冬季和夏令时的北京时间截止分别为 
   await page.getByLabel('航班',{exact:true}).selectOption('205')
   assert.match(await limit.innerText(),/2027\/7\/15 19:00:00.*北京时间/)
 })
+
+test('共享库只读模式仅展示航班和截止示例，不开放支付', async t=>{
+  const page=await pageFor(t,[winter],[],[winter],true)
+  assert.equal(await page.getByLabel('航班',{exact:true}).count(),1)
+  assert.match(await page.locator('.cut').innerText(),/20:00:00/)
+  assert.equal(await page.getByText('确认投保并支付').count(),0)
+  assert.equal(await page.locator('.wallet').count(),0)
+})

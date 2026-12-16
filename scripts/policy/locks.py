@@ -1,8 +1,11 @@
-"""显式两会话读可见性与行锁等待实验。仅传入刚创建的 qa 实验库。"""
-from lab import *
+"""通过 verify.py --integration 观察隔离库两个会话的读可见性和行锁。"""
+import json
+import time
+from lab import HOME, sql
 from concurrent.futures import ThreadPoolExecutor
 def observe(db):
-    assert db.startswith("s103_qa_")
+    if not db.isolated:
+        raise PermissionError("锁实验仅限指定隔离库")
     def q(s): return sql(s,db).replace("\r","")
     def wait_probe(name):
         for _ in range(45):
@@ -48,8 +51,6 @@ def observe(db):
         logs["lock"]={"waiting":wait.result().split("\t")[0],"owner":owner.result().split("\t")[0],
           "columns":"table,index,type,mode,request,blocker,key,waitingTrx,blockingTrx","sample":lock.split("\t")}
     q("UPDATE passenger_wallet SET balance_amount=500 WHERE passenger_id=1")
-    path=ROOT/"docs/sql-evidence/policy/locks.json"
+    path=HOME/"evidence/locks.json"
     path.write_text(json.dumps(logs,indent=2),encoding="utf8")
     print(logs)
-if __name__=="__main__":
-    with database(): observe(fresh("qa"))

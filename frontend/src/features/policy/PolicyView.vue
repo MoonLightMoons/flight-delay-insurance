@@ -10,6 +10,7 @@ type Row = {policyId:string; flightId:string; productId:string; premiumAmount:st
 type Policy = Row & {termsSnapshot:Terms; effectiveAt:string; expiresAt:string}
 type Account = {name:string; balance:string; reserve:string; entries:number}
 type Reply = {mode:string; answer:string; citations:{id:string; title:string; article:string; url:string; kind:string; body:string}[]}
+const preview=ref(false)
 const flights=ref<Flight[]>([]), products=ref<Terms[]>([]), rows=ref<Row[]>([])
 const account=ref<Account>(), detail=ref<Policy>(), flightId=ref(''), productId=ref('')
 const busy=ref(false), asking=ref(false), problem=ref(''), receipt=ref(''), input=ref('到达延误119分钟赔吗')
@@ -21,7 +22,10 @@ const sample=computed(()=>samples[sampleId.value])
 const existing=computed(()=>rows.value.find(r=>r.flightId===flightId.value))
 const route=(id:string)=>flights.value.find(f=>f.flightId===id)?.flightNo??id
 const display=(iso:string)=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
-const cutoff=computed(()=>flight.value&&offer.value?display(new Date(Date.parse(flight.value.scheduledDepartureUtc)-offer.value.cutoffMinutes*60000).toISOString()):'')
+// 只读预览使用课程标准版示例。签发页面始终按当前产品计算。
+const cutoffMinutes=computed(()=>preview.value?120:offer.value?.cutoffMinutes)
+const cutoff=computed(()=>flight.value&&cutoffMinutes.value
+  ?display(new Date(Date.parse(flight.value.scheduledDepartureUtc)-cutoffMinutes.value*60000).toISOString()):'')
 const money=(x:string)=>x.replace(/\.00$/,'')
 const mode:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充时长'}
 const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','航班取消赔多少','最晚什么时候能投保']
@@ -29,17 +33,19 @@ let turn=0
 watch([activeTab,flightId,productId,detail],()=>{reply.value=undefined; turn++})
 watch([flightId,productId,activeTab],()=>{problem.value='';receipt.value='';pending.value=''})
 async function refresh(){
-  const [demo,offers,list]=await Promise.all([request<{flights:Flight[];account:Account}>('/policy-demo'),
+  const demo=await request<{flights:Flight[];account?:Account;readOnly?:boolean}>('/policy-demo')
+  const [offers,list]=demo.readOnly?[{items:[]},{items:[]}]:await Promise.all([
     request<{items:Terms[]}>('/insurance-products?pageSize=100'),request<{items:Row[]}>('/policies?pageSize=100')])
+  preview.value=!!demo.readOnly
   account.value=demo.account; flights.value=demo.flights; products.value=offers.items; rows.value=list.items
   // 保单可能属于已经结束的行程。每次刷新都以当前可选航班为准。
   if(!demo.flights.some(f=>f.flightId===flightId.value)) flightId.value=demo.flights[0]?.flightId??''
   if(!offer.value) productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId
 }
 onMounted(async()=>{try{await refresh(); if(rows.value[0]) detail.value=await request<Policy>('/policies/'+rows.value[0].policyId)}
-  catch{problem.value='投保演示未连接。请使用 policy-demo 配置启动本机服务。'}})
+  catch{problem.value='航班信息加载失败，请核对服务和数据库连接。'}})
 async function submit(){
-  if(busy.value)return
+  if(busy.value||preview.value||!flight.value||!offer.value)return
   busy.value=true; problem.value='';receipt.value=''
   try{
     pending.value ||= crypto.randomUUID()
@@ -72,14 +78,14 @@ async function ask(){
 <template>
   <div class="desk">
     <div class="heading">
-      <h1>航班延误险</h1><span class="badge">模拟投保</span>
-      <nav><button v-for="tab in ['投保','我的保单','历史试算']" :key="tab" :class="{chosen:activeTab===tab}"
+      <h1>航班延误险</h1><span class="badge">{{ preview?'航班只读预览':'模拟投保' }}</span>
+      <nav v-if="account&&!preview"><button v-for="tab in ['投保','我的保单','历史试算']" :key="tab" :class="{chosen:activeTab===tab}"
         :disabled="busy" @click="activeTab=tab">{{ tab }}</button></nav>
     </div>
-    <p v-if="!account" role="status">{{ problem||'正在载入行程…' }}</p>
-    <div v-else class="grid">
+    <p v-if="!account&&!preview" role="status">{{ problem||'正在载入行程…' }}</p>
+    <div v-else :class="preview?'preview':'grid'">
       <section>
-        <template v-if="activeTab==='投保'&&flight&&offer">
+        <template v-if="activeTab==='投保'&&flight">
           <div class="ticket">
             <label>选择行程
               <select aria-label="航班" v-model="flightId" :disabled="busy">
@@ -92,8 +98,11 @@ async function ask(){
                 <svg width="28" height="22" viewBox="0 0 28 22" role="img" aria-label="飞往"><path fill="currentColor" d="M1 4h3l4 5h4L8 0h3l8 9h5q6 2 0 4h-5l-8 9H8l4-9H8l-4 5H1l2-7Z"/></svg></div></div>
               <div><strong>{{ flight.arrival.slice(0,2) }}:{{ flight.arrival.slice(2) }}</strong><div>{{ flight.destinationName }} · {{ flight.destination }}</div></div>
             </div>
-            <div class="cut">计划起飞前 {{ offer.cutoffMinutes }} 分钟截止　·　{{ cutoff }}（北京时间）</div>
+            <div v-if="cutoff" class="cut">{{ preview?'标准版示例 · ':'' }}计划起飞前 {{ cutoffMinutes }} 分钟截止　·　{{ cutoff }}（北京时间）</div>
           </div>
+          <p v-if="preview" class="fine">行程按起降机场当地时间显示。此处仅预览计划航班，投保和支付在隔离测试库中演示。</p>
+          <p v-else-if="!offer" role="status">暂无在售保障方案。</p>
+          <template v-else>
           <h2>选择保障方案</h2>
           <div class="choices">
             <button v-for="p in products" :key="p.productId" :aria-pressed="p.productId===productId" :disabled="busy"
@@ -113,6 +122,7 @@ async function ask(){
             <span>{{ problem||receipt||'该航班已有保单' }}</span>
             <button v-if="existing" @click="openPolicy(existing)">查看保单 →</button>
           </div>
+          </template>
         </template>
         <template v-else-if="activeTab==='我的保单'">
           <h2>我的保单 · {{ rows.length }} 份</h2>
@@ -149,9 +159,9 @@ async function ask(){
             <small>来源 · BTS Reporting Carrier On-Time Performance，取 ArrDelay 和 Cancelled。试算不写入资金流水。</small>
           </div>
         </template>
-        <p v-else>暂时没有可用的航班或产品。</p>
+        <p v-else role="status">{{ activeTab==='投保'?'暂无可投保航班。':'暂无在售保障方案。' }}</p>
       </section>
-      <aside>
+      <aside v-if="account&&!preview">
         <div class="panel wallet">
           <div class="split"><b>{{ account.name }} · 旅客钱包</b><small>CNY</small></div>
           <strong>¥ {{ account.balance }}</strong>

@@ -1,10 +1,12 @@
-"""在 lab.database() 创建的独立实例中运行，采集实际计划与计时。"""
-from lab import *
+"""通过 verify.py --performance 在专用空白隔离库采集执行计划。"""
+from lab import ROOT, HOME, sql
+import json
 from statistics import median
 import re
-OUT=ROOT/"docs/sql-evidence/policy"
-def measure():
-    db=fresh("perf")
+OUT=HOME/"evidence"
+def measure(db):
+    if not db.isolated:
+        raise PermissionError("性能实验仅限指定隔离库")
     OUT.mkdir(exist_ok=True,parents=True)
     def q(cmd,h=False): return sql(cmd,db,header=h).replace("\r","")
     q((ROOT/"sql/policy/demo/scale.sql").read_text("utf8"))
@@ -29,5 +31,3 @@ def measure():
     (OUT/"analyze.txt").write_text(result+"\n",encoding="utf8")
     print("medians",evidence["median_ms"])
     return db
-if __name__=="__main__":
-    with database(): measure()
