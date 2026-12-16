@@ -1,4 +1,4 @@
-"""将已清洗的 BTS 月度 TSV 转为暂存表 INSERT，适用于关闭 local_infile 的测试库。"""
+"""将已清洗的 BTS 月度 TSV 转为暂存表 INSERT，适用于关闭 local_infile 的数据库。"""
 
 import argparse
 import tempfile
@@ -63,10 +63,14 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--limit', type=int, help='仅生成前 N 条，用于小样本验证')
+    parser.add_argument('--batch-size', type=int, default=500, help='每条 INSERT 的最大行数，默认 500')
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('--limit 必须大于 0')
-    print(f'暂存 SQL 记录数：{write_stage_file(args.source, args.output, limit=args.limit)}')
+    if args.batch_size < 1:
+        parser.error('--batch-size 必须大于 0')
+    count = write_stage_file(args.source, args.output, batch_size=args.batch_size, limit=args.limit)
+    print(f'暂存 SQL 记录数：{count}')
 
 
 if __name__ == '__main__':

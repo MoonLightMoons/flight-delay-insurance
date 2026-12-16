@@ -53,7 +53,17 @@ SELECT ROW_COUNT() AS staged, @@warning_count AS warnings;
 python scripts/bts/stage_sql.py data/processed/bts-aligned-sample/2024-01.tsv data/processed/bts-aligned-sample/2024-01-stage.sql --limit 1000
 ```
 
-在团队指定的隔离测试库用 SSL 连接。空测试库中的执行顺序为 `source sql/schema/flight.sql`、`source sql/import/flight-bts-stage.sql`、`source data/processed/bts-aligned-sample/2024-01-stage.sql`。确认执行无错误且 `SELECT COUNT(*) FROM flight_bts_stage;` 等于生成器输出的记录数，再执行同一合并脚本并核对后提交。该路径用于小样本验证，千万级导入仍按团队确定的批量方式执行。
+在团队指定的隔离测试库用 SSL 连接。空测试库中的执行顺序为 `source sql/schema/flight.sql`、`source sql/import/flight-bts-stage.sql`、`source data/processed/bts-aligned-sample/2024-01-stage.sql`。确认执行无错误且 `SELECT COUNT(*) FROM flight_bts_stage;` 等于生成器输出的记录数，再执行同一合并脚本并核对后提交。
+
+### `local_infile` 关闭时的整月导入
+
+经 S1-05 确认容量和窗口后，在已经建好航班表的团队库通过 `VERIFY_IDENTITY` 连接。以 2024 年 2 月为例，每条暂存 `INSERT` 最多 1,000 行。月度 SQL 存放在 Git 忽略的处理目录。
+
+```powershell
+python scripts/bts/stage_sql.py data/processed/bts-release-2024-2025/2024-02.tsv data/processed/bts-remote-batches/2024-02.sql --batch-size 1000
+```
+
+每月独立使用一个会话，开头记录 `SELECT CONNECTION_ID();`。先建暂存表并执行月度 SQL，核对暂存行数等于 `counts.csv` 的 `accepted`，且所有日期落在该月。再执行合并 SQL。标识及事实均与暂存行数相等、各项差异均为 0、事务内月度实际行数等于清洗结果后提交。提交后重新查询该月实际行数。遇到差异或断连时暂停后续月份，保留 SQL、连接 ID、耗时和当月核验结果。重连后先核对正式表的月度实际行数。按月串行执行直至完成，最后运行[全量验证 SQL](../sql/ops/flight-bts-verify.sql)。
 
 ### 保险投保联调航班
 
