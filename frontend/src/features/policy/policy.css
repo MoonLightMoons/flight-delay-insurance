@@ -34,3 +34,6 @@ tr.marked{background:#e3f1ff}tbody tr{cursor:pointer}td button{color:var(--blue)
 .panel>p{margin:10px 0;color:var(--muted)}
 @media(max-width:1140px){.grid{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1.2fr;gap:12px;align-items:start}.panel+.panel{margin:0}}
 @media(max-width:630px){nav{width:100%;gap:10px}.choices,aside{grid-template-columns:1fr}.ticket,.panel,.pay{padding:14px}.route strong{font-size:24px}.route{font-size:12px}.path{max-width:25%}.ticket small,.cut{font-size:11px}.choices button{display:grid;grid-template-columns:1fr 1fr;align-items:center;padding:10px 13px}.price{margin:0}.price strong{font-size:23px}.radio{top:22px}.pay b{font-size:20px}.primary{padding:12px}.notice{flex-wrap:wrap}.split span,small{font-size:12px}th,td{font-size:12px;padding:9px 5px}}
+aside.standalone{display:block}.reply p{white-space:pre-line;overflow-wrap:anywhere}
+.reply p.facts{color:#23536c;border-bottom:1px solid #d7e4ec;padding-bottom:8px;margin-bottom:8px}
+.reply summary{cursor:pointer}.reply details{margin:6px 0}

@@ -9,8 +9,8 @@ type Terms = {productId:string; productCode:string; productName:string; termsVer
 type Row = {policyId:string; flightId:string; productId:string; premiumAmount:string; status:string}
 type Policy = Row & {termsSnapshot:Terms; effectiveAt:string; expiresAt:string}
 type Account = {name:string; balance:string; reserve:string; entries:number}
-type Reply = {mode:string; answer:string; citations:{id:string; title:string; article:string; url:string; kind:string; body:string}[]}
-const preview=ref(false)
+type Reply = {mode:string; answer:string; context?:string; citations:{id:string; title:string; article:string; url:string; kind:string; body:string}[]}
+const preview=ref(false),previewQa=ref(false)
 const flights=ref<Flight[]>([]), products=ref<Terms[]>([]), rows=ref<Row[]>([])
 const account=ref<Account>(), detail=ref<Policy>(), flightId=ref(''), productId=ref('')
 const busy=ref(false), asking=ref(false), problem=ref(''), receipt=ref(''), input=ref('到达延误119分钟赔吗')
@@ -28,15 +28,16 @@ const cutoff=computed(()=>flight.value&&cutoffMinutes.value
   ?display(new Date(Date.parse(flight.value.scheduledDepartureUtc)-cutoffMinutes.value*60000).toISOString()):'')
 const money=(x:string)=>x.replace(/\.00$/,'')
 const mode:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充时长'}
-const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','航班取消赔多少','最晚什么时候能投保']
+const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','取消和延误能叠加吗','最晚什么时候能投保','中国规定和标准版延误门槛有何不同']
 let turn=0
 watch([activeTab,flightId,productId,detail],()=>{reply.value=undefined; turn++})
 watch([flightId,productId,activeTab],()=>{problem.value='';receipt.value='';pending.value=''})
 async function refresh(){
-  const demo=await request<{flights:Flight[];account?:Account;readOnly?:boolean}>('/policy-demo')
+  const demo=await request<{flights:Flight[];account?:Account;readOnly?:boolean;questionsEnabled?:boolean}>('/policy-demo')
   const [offers,list]=demo.readOnly?[{items:[]},{items:[]}]:await Promise.all([
     request<{items:Terms[]}>('/insurance-products?pageSize=100'),request<{items:Row[]}>('/policies?pageSize=100')])
   preview.value=!!demo.readOnly
+  previewQa.value=preview.value&&!!demo.questionsEnabled
   account.value=demo.account; flights.value=demo.flights; products.value=offers.items; rows.value=list.items
   // 保单可能属于已经结束的行程。每次刷新都以当前可选航班为准。
   if(!demo.flights.some(f=>f.flightId===flightId.value)) flightId.value=demo.flights[0]?.flightId??''
@@ -62,11 +63,13 @@ async function openPolicy(row:Row){
   catch(e){problem.value=(e as Error).message}
 }
 async function ask(){
-  if(!terms.value||asking.value||!input.value.trim())return
+  if((!terms.value&&!previewQa.value)||asking.value||!input.value.trim())return
   reply.value=undefined;asking.value=true
   const current=++turn
   try{
-    const source=activeTab.value==='我的保单'?{policyId:detail.value?.policyId}:{productId:productId.value}
+    const source=previewQa.value ? {flightId:flightId.value}
+      : activeTab.value==='我的保单' ? {policyId:detail.value?.policyId}
+      : {productId:productId.value,flightId:activeTab.value==='投保'?flight.value?.flightId:undefined}
     const result=await request<Reply>('/policy-questions',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({...source,question:input.value.trim()})})
     if(current===turn)reply.value=result
@@ -83,7 +86,7 @@ async function ask(){
         :disabled="busy" @click="activeTab=tab">{{ tab }}</button></nav>
     </div>
     <p v-if="!account&&!preview" role="status">{{ problem||'正在载入行程…' }}</p>
-    <div v-else :class="preview?'preview':'grid'">
+    <div v-else :class="preview&&!previewQa?'preview':'grid'">
       <section>
         <template v-if="activeTab==='投保'&&flight">
           <div class="ticket">
@@ -161,24 +164,31 @@ async function ask(){
         </template>
         <p v-else role="status">{{ activeTab==='投保'?'暂无可投保航班。':'暂无在售保障方案。' }}</p>
       </section>
-      <aside v-if="account&&!preview">
-        <div class="panel wallet">
+      <aside v-if="(account&&!preview)||(previewQa&&flight)" :class="{standalone:previewQa}">
+        <div v-if="account&&!preview" class="panel wallet">
           <div class="split"><b>{{ account.name }} · 旅客钱包</b><small>CNY</small></div>
           <strong>¥ {{ account.balance }}</strong>
           <div class="split"><span>本账户保费流水</span><b>{{ account.entries }} 笔</b></div>
           <div class="split"><span>模拟准备金余额</span><b>{{ account.reserve }} 元</b></div>
         </div>
-        <div class="panel qa" v-if="terms">
+        <div class="panel qa" v-if="terms||previewQa">
           <h2>条款问答</h2>
-          <small>{{ activeTab==='我的保单'?'保单 #'+detail?.policyId+' 快照':'当前方案' }} · {{ terms.productName }} v{{ terms.termsVersion }}</small>
+          <small v-if="previewQa">标准版 v1.0 · 课程示例 · {{ flight?.flightNo }} 模拟航班</small>
+          <small v-else-if="terms">{{ activeTab==='我的保单'?'保单 #'+detail?.policyId+' 快照':'当前方案' }} · {{ terms.productName }} v{{ terms.termsVersion }}</small>
           <div class="chips"><button v-for="q in example" :key="q" @click="input=q;ask()" :disabled="asking">{{ q }}</button></div>
-          <form @submit.prevent="ask"><input aria-label="条款问题" v-model="input" placeholder="输入条款问题" maxlength="160" :disabled="asking" @input="reply=undefined"/>
+          <form @submit.prevent="ask"><input aria-label="条款问题" v-model="input" placeholder="输入条款问题" maxlength="160" :disabled="asking" @input="reply=undefined;turn++"/>
             <button class="primary" :disabled="asking||!input.trim()">提问</button></form>
           <div aria-live="polite">
             <p v-if="asking">正在查阅条款…</p>
-            <div v-if="reply" class="reply"><small>{{ mode[reply.mode] }}</small><p>{{ reply.answer }}</p>
+            <div v-if="reply" class="reply">
+              <small>{{ mode[reply.mode] }}</small>
+              <p v-if="reply.context" class="facts">{{ reply.context }}</p>
+              <p>{{ reply.answer }}</p>
+              <small v-if="reply.citations.length">引用依据 · {{ reply.citations.length }} 条</small>
               <div v-for="c in reply.citations" :key="c.id">
-                <a v-if="c.kind==='PUBLIC'" :href="c.url" target="_blank" rel="noopener">{{ c.title }} · {{ c.article }} ↗</a>
+                <details v-if="c.kind==='PUBLIC'"><summary>{{ c.title }} · {{ c.article }}</summary>
+                  {{ c.body }} <a :href="c.url" target="_blank" rel="noopener">原文 ↗</a>
+                </details>
                 <details v-else><summary>{{ c.id }} · {{ c.article }}</summary>{{ c.body }}</details>
               </div>
             </div>

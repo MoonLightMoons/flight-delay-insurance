@@ -17,6 +17,23 @@ public interface PolicyMapper {
     @Select(PRODUCT+" WHERE product_id=#{id} FOR SHARE")
     Map<String,Object> product(long id);
 
+    @Select(PRODUCT+" WHERE product_id=#{id}")
+    Map<String,Object> questionProduct(long id);
+
+    @Select("""
+        SELECT s.status AS flightStatus, s.arrival_delay_minutes AS arrivalDelayMinutes,
+            DATE_FORMAT(i.scheduled_departure_local,'%Y-%m-%dT%H:%i:%s.%f') AS departureLocal,
+            a.time_zone AS timeZone,
+            DATE_FORMAT(CASE WHEN s.status='ARRIVED' THEN s.actual_arrival_at_utc
+                ELSE l.occurred_at END,'%Y-%m-%dT%H:%i:%s.%fZ') AS occurredAt
+        FROM flight_identity i JOIN flight_schedule s
+            ON s.flight_date=i.flight_date AND s.flight_id=i.flight_id AND s.data_source=i.data_source
+        JOIN airport a ON a.airport_id=i.origin_airport_id
+        LEFT JOIN flight_operation_log l ON l.flight_id=s.flight_id AND l.version=s.version AND l.status=s.status
+        WHERE i.flight_id=#{id} AND i.data_source='SIMULATED'
+        """)
+    Map<String,Object> questionFlight(long id);
+
     @Select(PRODUCT+" WHERE status='ACTIVE' ORDER BY product_id LIMIT #{offset},#{size}")
     List<Map<String,Object>> products(long offset,int size);
 

@@ -14,8 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Controller;
 import java.time.*;
-import java.net.URI;
-import java.net.http.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.flightdelayinsurance.module.policy.service.PolicyRule;
 import java.security.MessageDigest;
 import java.util.*;
 import static com.flightdelayinsurance.module.policy.service.PolicyRule.conflict;
@@ -120,28 +120,42 @@ public class PolicyController {
         return ApiResponse.success(Map.of("flights",flights,"account",account));
     }
 
-    public record Question(String question,String productId,String policyId) {}
-    private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    public record Question(String question,String productId,String policyId,String flightId) {}
+
     @PostMapping("/api/policy-questions") @ResponseBody
     public ApiResponse<?> ask(@RequestBody Question q) {
+        return PolicyQuestions.send(json,questionData(q));
+    }
+
+    ObjectNode questionData(Question q) {
         if (q.question()==null || q.question().isBlank() || q.question().length()>160 ||
-            (q.productId()==null)==(q.policyId()==null)) throw bad();
-        Object terms=q.policyId()==null ? dao.product(id(q.productId())) : service.detail(uid(),id(q.policyId())).get("termsSnapshot");
+            (q.productId()==null)==(q.policyId()==null) || q.policyId()!=null && q.flightId()!=null) throw bad();
+
+        // 保单只接受本人查询。航班编号、条款和保障期均取自这张保单。
+        var policy=q.policyId()==null ? null : service.detail(uid(),id(q.policyId()));
+        Object terms=policy==null ? dao.questionProduct(id(q.productId())) : policy.get("termsSnapshot");
         if (terms==null) throw new BusinessException(HttpStatus.NOT_FOUND,"条款不存在");
-        var t=json.valueToTree(terms);
-        // 白名单，只发产品配置，隔离旅客、航班和资金账户信息。
+        JsonNode t=json.valueToTree(terms);
         var data=json.createObjectNode().put("question",q.question());
         for (String field : List.of("productCode","productName","termsVersion","premiumAmount","payoutAmount",
                 "delayThresholdMinutes","cancellationAmount","cutoffMinutes","coverageHours","exclusionText"))
             data.set(field,t.get(field));
-        try {
-            var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:18084/ask")).timeout(Duration.ofSeconds(45))
-                .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(data.toString())).build();
-            var res=client.send(req,HttpResponse.BodyHandlers.ofString());
-            if (res.statusCode()==200) return ApiResponse.success(json.readTree(res.body()));
-            if (res.statusCode()==429) throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS,"问答正在处理其他请求");
-        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        catch (java.io.IOException ignored) {}
-        throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"条款服务暂不可用，仍可查看保单快照");
+
+        String fid=policy==null ? q.flightId() : (String)policy.get("flightId");
+        if (fid==null) return data;
+        var flight=dao.questionFlight(id(fid));
+        if (flight==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无对应的模拟航班");
+        var context=data.putObject("context").put("source",policy==null?"PRODUCT":"POLICY")
+                .put("flightStatus",(String)flight.get("flightStatus"));
+        if (policy!=null) {
+            context.put("policyStatus",(String)policy.get("status"));
+            context.put("coveredEvent",PolicyQuestions.covered(policy,(String)flight.get("occurredAt")));
+            if (flight.get("arrivalDelayMinutes") instanceof Number n)
+                context.put("arrivalDelayMinutes",n.intValue());
+        } else if ("SCHEDULED".equals(flight.get("flightStatus"))) {
+            var departure=PolicyRule.utc((String)flight.get("departureLocal"),(String)flight.get("timeZone"));
+            context.put("departureUtc",departure.toString());
+        }
+        return data;
     }
 }
