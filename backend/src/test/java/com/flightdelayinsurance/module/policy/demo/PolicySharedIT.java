@@ -61,7 +61,7 @@ class PolicySharedIT {
             var pool = properties.initializeDataSourceBuilder().type(HikariDataSource.class).build();
             pool.setMaximumPoolSize(4);
             pool.setMinimumIdle(1);
-            pool.setReadOnly(!"issue".equals(System.getenv("POLICY_SMOKE_MODE")));
+            pool.setReadOnly(!Set.of("issue","replay").contains(System.getenv().getOrDefault("POLICY_SMOKE_MODE","")));
             return new TestTables(pool);
         }
 
@@ -137,6 +137,15 @@ class PolicySharedIT {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).path("data");
     }
 
+    private String storedKey(long flight) {
+        String key=jdbc.queryForObject("""
+            SELECT request_id FROM insurance_policy
+            WHERE passenger_id=1 AND product_id=2 AND status='ACTIVE' AND flight_id=?
+            """,String.class,flight);
+        assertNotNull(key);
+        return key;
+    }
+
     private static String nextKey() { return UUID.randomUUID().toString(); }
 
     @Test void readOnlyProbe() {
@@ -149,7 +158,7 @@ class PolicySharedIT {
     }
 
     @Test
-    @EnabledIfEnvironmentVariable(named="POLICY_SMOKE_MODE",matches="issue")
+    @EnabledIfEnvironmentVariable(named="POLICY_SMOKE_MODE",matches="issue|replay")
     void smallRemoteRun() throws Exception {
         var report = new LinkedHashMap<String,Object>();
         var checks = new LinkedHashMap<String,Object>();
@@ -172,8 +181,12 @@ class PolicySharedIT {
         assertNotEquals(first,second);
         report.put("flightIds",List.of(first,second));
         report.put("balanceFields",List.of("policyCount","premiumCount","wallet1","wallet2","reserve"));
+        boolean replay="replay".equals(System.getenv("POLICY_SMOKE_MODE"));
+        report.put("mode",replay?"replay":"issue");
         String initial=balances();
-        assertEquals("0/0/500.00/0.00/100000.00",initial);
+        assertEquals(replay?"2/2/460.00/0.00/100040.00":"0/0/500.00/0.00/100000.00",initial);
+        String firstKey=replay?storedKey(first):nextKey();
+        String secondKey=replay?storedKey(second):nextKey();
         report.put("initial",initial);
 
         var insufficient=assertThrows(BusinessException.class,()->service.issue(2,first,2,nextKey()));
@@ -182,21 +195,22 @@ class PolicySharedIT {
         assertEquals(initial,balances());
         checks.put("insufficient",Map.of("message",insufficient.getMessage(),"after",balances()));
 
-        failAfterPayment.set(true);
-        var failure=purchase(first,nextKey(),500);
-        assertFalse(failAfterPayment.get());
-        assertEquals("S1-03 流水写入后模拟中断",failure.path("message").asText());
-        assertEquals(initial,balances());
-        checks.put("rollback",Map.of("code",500,"message",failure.path("message"),"after",balances()));
-
-        var issue=purchase(first,nextKey(),200).path("data");
+        if (!replay) {
+            failAfterPayment.set(true);
+            var failure=purchase(first,nextKey(),500);
+            assertFalse(failAfterPayment.get());
+            assertEquals("S1-03 流水写入后模拟中断",failure.path("message").asText());
+            assertEquals(initial,balances());
+            checks.put("rollback",Map.of("code",500,"message",failure.path("message"),"after",balances()));
+        }
+        var issue=purchase(first,firstKey,200).path("data");
         String policy=issue.path("policyId").asText();
         assertEquals("ACTIVE",issue.path("status").asText());
         assertEquals(String.valueOf(first),issue.path("flightId").asText());
         assertEquals("20.00",issue.path("premiumAmount").asText());
         String paid=balances();
-        assertEquals("1/1/480.00/0.00/100020.00",paid);
-        checks.put("issued",Map.of("id",policy,"status",issue.path("status"),"after",paid));
+        assertEquals(replay?initial:"1/1/480.00/0.00/100020.00",paid);
+        checks.put(replay?"replayed":"issued",Map.of("id",policy,"status",issue.path("status"),"after",paid));
 
         var duplicate=purchase(first,nextKey(),409);
         assertTrue(duplicate.path("message").asText().contains("已投保"));
@@ -204,12 +218,11 @@ class PolicySharedIT {
         checks.put("duplicate",Map.of("code",409,"message",duplicate.path("message"),"after",balances()));
 
         var start=new CyclicBarrier(3);
-        String key=nextKey();
         var results=new ArrayList<String>();
         try (var pool=Executors.newFixedThreadPool(3)) {
             Callable<String> submit=()->{
                 start.await(15,TimeUnit.SECONDS);
-                var data=purchase(second,key,200).path("data");
+                var data=purchase(second,secondKey,200).path("data");
                 assertEquals("ACTIVE",data.path("status").asText());
                 assertEquals(String.valueOf(second),data.path("flightId").asText());
                 return data.path("policyId").asText();
@@ -225,7 +238,8 @@ class PolicySharedIT {
         assertEquals(2,jdbc.queryForObject("""
             SELECT COUNT(*) FROM insurance_policy p JOIN fund_transaction f ON f.policy_id=p.policy_id
             WHERE p.status='ACTIVE' AND f.amount=p.premium_amount AND f.business_type='PREMIUM'
-            AND f.reserve_id=p.reserve_id AND f.currency=p.currency AND p.passenger_id=?
+            AND f.reserve_id=p.reserve_id AND CAST(f.currency AS BINARY)=CAST(p.currency AS BINARY)
+              AND p.passenger_id=?
             """,Integer.class,1));
         checks.put("concurrentReplay",Map.of("returnedPolicyIds",results,"after",end,"reconciled",2));
 

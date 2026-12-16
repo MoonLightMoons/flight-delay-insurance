@@ -120,7 +120,24 @@ $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 
 ## 4　共享库小样本投保
 
-[小样本脚本](shared_check.py)与[集成测试](../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java)沿用第 1 节的远端连接和第 3 节的问答配置。与数据库负责人核对目标和测试窗口后，在仓库根目录执行。直接运行脚本只打印 DDL，`--prepare` 才创建表。
+[小样本脚本](shared_check.py)和 [Spring 集成用例](../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java)沿用第 1 节的远端连接和第 3 节的问答配置。运行前核对目标库名、服务配置和 S1-02 的模拟航班。直接执行脚本只生成 DDL。
+
+### 4.1　复核已经签发的两张测试保单
+
+团队库已保留本轮六张专用表及两张保单。[只读对账 SQL](../../sql/policy/shared-reconcile.sql)可直接查表标记、每张保单对应的保费流水和最终余额。[本轮结果](../../docs/sql-evidence/policy/shared-check.json)中的 `initialRun`、`replay`、`readOnlyReconciliation` 分别记录首次签发、原请求号复核和独立对账。
+
+要再走一次投保接口，使用新的本地输出目录，在仓库根目录执行以下命令。
+
+```powershell
+$env:POLICY_SMOKE_DB = '<已确认的共享库名>'
+python scripts/policy/shared_check.py --replay
+```
+
+脚本先核对表标记、两个旅客和产品。起始状态必须是两张保单、两笔流水、钱包余额 460.00 元和 0.00 元、准备金 100040.00 元。复核会发起投保请求，先检验零余额，再复用原请求号查回第一张保单，换请求号验证重复投保，最后用第二张保单的原请求号并发请求三次。五道问答使用第一张保单的实际 policyId。结果写入 `POLICY_LAB_HOME/evidence/shared-replay.json`。已有文件会保留。
+
+### 4.2　首次建表和签发
+
+以下命令仅用于尚无 `s103_test_` 表或同前缀触发器的授权环境。当前团队库已完成这一步。
 
 ```powershell
 python scripts/policy/shared_check.py
@@ -129,11 +146,11 @@ python scripts/policy/shared_check.py --prepare
 python scripts/policy/shared_check.py --run
 ```
 
-1. 以 S1-02 一个未来出发日的 AA9901、AA9902 为投保对象，AA9903 用于确认取消状态。航班和机场数据只读。脚本核对 DATABASE()、TLS 和测试表名前缀。首次初始化要求该前缀下没有表或触发器。遇到既有对象会停止，保留现场。
-2. 根据原始投保 DDL 生成 `s103_test_passenger`、`s103_test_insurance_product`、`s103_test_insurance_policy`，另建同前缀的 insurance_reserve、passenger_wallet、fund_transaction 模拟资金表。六张表均带 `S1-03_SMALL_CHECK` 注释。约束和触发器也带前缀，保单外键引用公共 flight_identity。演示旅客为 S1-03-check-01、02。
-3. 运行前检查六张测试表、产品参数、初始余额、空保单和空流水，先向问答服务核验一次标准版 119 分钟的结果。Spring 测试通过 MockMvc 调用投保和问答控制器，余额不足场景另从服务层使用第二位旅客。测试数据源仅替换六张表的标识符，保留原 Mapper 的预编译参数和事务逻辑。
-4. 两个异常用例分别验证零余额及流水写入后由测试支付适配器抛出异常。前后核对钱包、准备金、保单和流水。随后在第一班完成正常投保，换请求号重复投保应返回 409。在第二班同时提交 3 次相同请求号，预期只新增一张保单和一笔流水。最终预期钱包余额 460.00 元、准备金 100040.00 元。
-5. 查询第一张保单的签发快照，用实际 policyId 问五个问题，检查 119 和 120 分钟的假设试算、计划状态未产生实际结论、双条引用和无关问题拒答。成功后保存到 `POLICY_LAB_HOME/evidence/shared-check.json`。脚本拒绝覆盖已有结果，无批量造数、全库清理或压力测试。
+1. 第一个可用出发日的 AA9901 和 AA9902 用于投保，AA9903 用于核实取消状态。公共航班和机场表只读。脚本核对数据库、TLS 和测试表名前缀，遇到已有对象会停止。
+2. 从[投保 DDL](../../sql/schema/policy.sql)和演示数据生成旅客、产品、保单、准备金、钱包及流水六张表。表名和约束名加 `s103_test_`，表注释为 `S1-03_SMALL_CHECK`。保单外键引用公共 flight_identity。共享库脚本跳过正式 DDL 中的触发器。
+3. `--run` 仅用于空保单、空流水和初始余额。Spring 测试借助 MockMvc 调用投保和问答控制器，第二位旅客的零余额用例直接走服务层。测试数据源替换六张表的标识符，保留 Mapper 参数绑定和事务逻辑。
+4. 零余额及流水写入后模拟中断均应恢复原余额。随后在第一班投保，换请求号重复投保应返回 409。第二班并发提交三份相同请求，预期只新增一张保单和一笔流水。
+5. 逐单核对币种、保费和准备金归属，查询首张保单并检查签发快照。五道问答覆盖 119 与 120 分钟、计划状态、双条引用及拒答。全部通过后写入 `POLICY_LAB_HOME/evidence/shared-check.json`。若签发后对账中断，先用第 4.1 节的 SQL 核对现场，两单齐全后用 `--replay` 复核。
 
 ## 5　独立环境的扩展实验
 
