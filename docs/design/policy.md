@@ -77,7 +77,7 @@ erDiagram
 |insurance_product|product_id、reserve_id 外键、(product_code,terms_version) 唯一|每行一个版本，保费及延误赔付严格正，取消额非负，限制时长、币种、状态|
 |insurance_policy|policy_id，旅客、航班标识、产品、准备金四个外键|限制删除，不级联抹去历史。保存签发时的准备金、保费、币种及完整 JSON 快照，明细查询无须读取现行条款|
 
-航班分区表只做逻辑关联，外键目标是未分区的全局标识表。金额一律 DECIMAL(19,2) 与 BigDecimal，接口用两位小数字符串。数据库 CHECK 校验快照必需路径和关键值一致，BEFORE UPDATE 触发器用 OLD、NEW 和 SIGNAL 拒绝改写签发要素和非法状态回退。快照仅由服务端构造，保存产品编号、版本、保费、币种、门槛、两种赔付金额、互斥规则、免责文本、人工核验、投保截止、起飞 UTC、时区、保障时长及准备金编号。保障起止时间独立列存，完整实例见 [example.json](../sql-evidence/policy/example.json)。
+航班分区表只做逻辑关联，外键目标是未分区的全局标识表。金额一律 DECIMAL(19,2) 与 BigDecimal，接口用两位小数字符串。数据库 CHECK 校验快照必需路径和关键值一致，BEFORE UPDATE 触发器用 OLD、NEW 和 SIGNAL 拒绝改写签发要素和非法状态回退。快照仅由服务端构造，保存产品编号、版本、保费、币种、门槛、两种赔付金额、互斥规则、免责文本、人工核验、投保截止、起飞 UTC、时区、保障时长及准备金编号。保障起止时间独立列存，完整实例见 [example.json](../sql-evidence/policy/integration/example.json)。
 
 ## 4　防重、原子性与并发
 
@@ -118,7 +118,7 @@ erDiagram
  "cutoffMinutes":120,"delayThresholdMinutes":90,"coverageHours":48,"exclusionText":"改降转人工"}
 ```
 
-投保与查询示例沿用[首轮独立演练的请求和响应](../sql-evidence/policy/example.json)。联调时先从当前库的 GET /policy-demo 读取 flightId 并从在售列表读取 productId，使用新的 UUID 发起请求。以下数值只对应首轮样例。
+投保与查询示例沿用[首轮独立演练的请求和响应](../sql-evidence/policy/integration/example.json)。联调时先从当前库的 GET /policy-demo 读取 flightId 并从在售列表读取 productId，使用新的 UUID 发起请求。以下数值只对应首轮样例。
 
 ```http
 POST /api/policies
@@ -140,11 +140,11 @@ GET /api/policies/1
 
 - 投保前按 productId 读取产品版本、保费、投保提前量和保障规则。选中航班后，[查询语句](../../backend/src/main/java/com/flightdelayinsurance/module/policy/mapper/PolicyMapper.java)按 flight_id 找到航班标识，以 flight_date、flight_id 和 data_source 关联航班计划，并读取起飞机场时区。共享库的[只读入口](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/FlightPreviewController.java)只使用可选的模拟航班和课程标准版 1.0。
 - 投保后根据当前旅客与 policyId 找回签发快照。保单已绑定航班，客户端不能另传 flightId。已到达航班以 actual_arrival_at_utc 为事件时间，其余事件按航班号对应的 flight_id、版本和状态关联运行日志。事件须满足 effectiveAt ≤ 事件时间 < expiresAt。已到期保单仍可回查保障期内发生的到达事件。
-- [问答服务](../../scripts/policy/rag/answer.mjs)依产品和版本选取证据。确定时长与条款参数由程序试算。一般条款、法规和多条比较在页面分别展示出处。例子与实测范围见[联合问答记录](../sql-evidence/policy/joint-cases.json)。
+- [问答服务](../../scripts/policy/rag/answer.mjs)依产品和版本选取证据。确定时长与条款参数由程序试算。一般条款、法规和多条比较在页面分别展示出处。例子与实测范围见[联合问答记录](../sql-evidence/policy/rag/joint-cases.json)。
 
 ## 6　团队接入
 
-- 公共架构负责人确认账号到 passenger_id 的可信映射及管理员角色。演示身份用于隔离环境及[共享库专用测试表](../sql-evidence/policy/shared-check.json)。
+- 公共架构负责人确认账号到 passenger_id 的可信映射及管理员角色。演示身份用于隔离环境及[共享库专用测试表](../sql-evidence/policy/integration/shared-check.json)。
 - 航班运控模块的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
 - 理赔模块根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
 - 资金清算模块先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。

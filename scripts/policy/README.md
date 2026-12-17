@@ -124,7 +124,7 @@ $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 
 ### 4.1　复核已经签发的两张测试保单
 
-团队库已保留本轮六张专用表及两张保单。[只读对账 SQL](../../sql/policy/shared-reconcile.sql)可直接查表标记、每张保单对应的保费流水和最终余额。[本轮结果](../../docs/sql-evidence/policy/shared-check.json)中的 `initialRun`、`replay`、`readOnlyReconciliation` 分别记录首次签发、原请求号复核和独立对账。
+团队库已保留本轮六张专用表及两张保单。[只读对账 SQL](../../sql/policy/shared-reconcile.sql)可直接查表标记、每张保单对应的保费流水和最终余额。[本轮结果](../../docs/sql-evidence/policy/integration/shared-check.json)中的 `initialRun`、`replay`、`readOnlyReconciliation` 分别记录首次签发、原请求号复核和独立对账。
 
 要再走一次投保接口，使用新的本地输出目录，在仓库根目录执行以下命令。
 

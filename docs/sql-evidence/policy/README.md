@@ -1,8 +1,16 @@
 # 投保模块技术核验
 
+| 实验资料 | 内容 |
+| --- | --- |
+| [SQL 性能与索引优化](performance/) | 查询执行计划、实际扫描行数和 14 组计时 |
+| [事务、并发与锁](transactions/) | 建表回显、投保防重、锁快照和账务核验 |
+| [投保业务联调](integration/) | 航班预览、保单签发样例和团队库对账 |
+| [条款问答评测](rag/) | [条款抽检](rag/source-review.md)、[首轮问答结果](rag/rag.json)、混合检索和赔付试算回归 |
+| [投保页面截图](screenshots/) | [AA9901](screenshots/AA9901.png) · [AA9902](screenshots/AA9902.png) |
+
 ## 2026-12-16　赔付方向、团队库投保与保单问答
 
-[评审意见](https://github.com/MoonLightMoons/flight-delay-insurance/pull/2#issuecomment-7773198545) · [共享库验收要求](https://github.com/MoonLightMoons/flight-delay-insurance/pull/2#issuecomment-7774692925) · [逐题结果](direction-review.json) · [投保实测](shared-check.json) · [复测入口](../../../scripts/policy/README.md)
+[评审意见](https://github.com/MoonLightMoons/flight-delay-insurance/pull/2#issuecomment-7773198545) · [共享库验收要求](https://github.com/MoonLightMoons/flight-delay-insurance/pull/2#issuecomment-7774692925) · [逐题结果](rag/direction-review.json) · [投保实测](integration/shared-check.json) · [复测入口](../../../scripts/policy/README.md)
 
 ### 1　由试算结果直接生成赔付结论
 
@@ -47,7 +55,7 @@ MySQL 8.4.13、TLSv1.3，核验服务端证书和主机名。建表前查到 7 �
 
 [只读对账 SQL](../../../sql/policy/shared-reconcile.sql)查到两张 ACTIVE 保单，每张只关联一条 20.00 元的 CNY 保费流水，待生效保单 0 张。两个测试钱包余额合计减少 40.00 元，准备金增加 40.00 元。
 
-[脱敏记录](shared-check.json)分为三段。`initialRun` 摘录首轮 MockMvc 响应和报错前已通过的余额断言。`replay` 为复核输出，含快照和五道问答原文。`readOnlyReconciliation` 为独立 MySQL 查询结果。测试表和两张保单均保留，复测可直接按[第 4 节](../../../scripts/policy/README.md)操作。
+[脱敏记录](integration/shared-check.json)分为三段。`initialRun` 摘录首轮 MockMvc 响应和报错前已通过的余额断言。`replay` 为复核输出，含快照和五道问答原文。`readOnlyReconciliation` 为独立 MySQL 查询结果。测试表和两张保单均保留，复测可直接按[第 4 节](../../../scripts/policy/README.md)操作。
 
 #### 2.3　用 3 号保单查询条款
 
@@ -69,7 +77,7 @@ MySQL 8.4.13、TLSv1.3，核验服务端证书和主机名。建表前查到 7 �
 
 ## 2026-12-16　上一版混合检索与联合问答复测（86966a6）
 
-[运行步骤](../../../scripts/policy/README.md) · [资料、算法与接口](../../ai/rag-sources.md) · [逐题排名与计时](retrieval-results.json) · [两组问答原始结果](hybrid-answers.json) · [联合问答和反例](joint-cases.json)
+[运行步骤](../../../scripts/policy/README.md) · [资料、算法与接口](../../ai/rag-sources.md) · [逐题排名与计时](rag/retrieval-results.json) · [两组问答原始结果](rag/hybrid-answers.json) · [联合问答和反例](rag/joint-cases.json)
 
 ### 1　检索对照
 
@@ -116,7 +124,7 @@ BM25 首条命中率最高，耗时最短。混合检索比 BM25 的平均 Recal
 
 以下四节保留切换混合检索之前的时区、页面和问答结果，供复核原评审问题。
 
-[运行步骤](../../../scripts/policy/README.md) · [航班联调种子](../../../sql/seed/flight-policy-fixtures.sql) · [航班接口返回的 data](preview.json) · [问答回归记录](rag-review.json)
+[运行步骤](../../../scripts/policy/README.md) · [航班联调种子](../../../sql/seed/flight-policy-fixtures.sql) · [航班接口返回的 data](integration/preview.json) · [问答回归记录](rag/rag-review.json)
 
 ### 1　团队远端 MySQL 只读核对
 
@@ -124,8 +132,8 @@ BM25 首条命中率最高，耗时最短。混合检索比 BM25 的平均 Recal
 
 |航班|flight_id|航线|当地起飞|库中状态|接口返回的起飞时刻（UTC）|页面截止时间（北京）|
 |---|---:|---|---|---|---|---|
-|AA9901|1024|ATL → MIA|09:00|SCHEDULED|12 月 30 日 14:00|[12 月 30 日 20:00](AA9901.png)|
-|AA9902|1025|MIA → ATL|14:00|SCHEDULED|12 月 30 日 19:00|[12 月 31 日 01:00](AA9902.png)|
+|AA9901|1024|ATL → MIA|09:00|SCHEDULED|12 月 30 日 14:00|[12 月 30 日 20:00](screenshots/AA9901.png)|
+|AA9902|1025|MIA → ATL|14:00|SCHEDULED|12 月 30 日 19:00|[12 月 31 日 01:00](screenshots/AA9902.png)|
 |AA9903|1026|ATL → MIA|18:00|CANCELLED|已排除|选择框中无此航班|
 
 启动本次构建的 Spring Boot 和 Vue 页面，切换两班行程。浏览器业务请求仅有 `GET /api/health` 和 `GET /api/policy-demo`。响应中 `readOnly=true`，页面没有支付按钮。本轮共享库未执行建表、数据写入、故障注入或并发操作。
@@ -163,7 +171,7 @@ AA9901 冬季从亚特兰大当地 09:00 换算为 14:00 UTC，提前 120 分钟
 
 ### A　最近 20 张保单
 
-[生成数据](../../../sql/policy/demo/scale.sql) · [查询](../../../sql/policy/explain.sql) · [实测计划](explain.txt) · [完整分析](analyze.txt) · [14 组计时](timings.json)
+[生成数据](../../../sql/policy/demo/scale.sql) · [查询](../../../sql/policy/explain.sql) · [实测计划](performance/explain.txt) · [完整分析](performance/analyze.txt) · [14 组计时](performance/timings.json)
 
 在独立性能库内 200 名模拟旅客每人 150 张，COUNT(*) 为 30,000，均匀分布。仅比较列表访问路径，未模拟这些历史保单的资金交易。两组使用相同 WHERE、ORDER BY、LIMIT 及投影，基准通过 IGNORE INDEX 屏蔽候选索引，交替顺序各预热 2 次，记录 EXPLAIN ANALYZE 最外层返回最后一行的时间。两组返回的 20 行一致。
 
@@ -178,7 +186,7 @@ AA9901 冬季从亚特兰大当地 09:00 换算为 14:00 UTC，提前 120 分钟
 
 ### B　防重、约束和一致性
 
-[建表回显](show-create.txt) · [请求与签发响应](example.json) · [31 项验收](transactions.json) · [账务查询](check.txt) · [锁快照](locks.json)
+[建表回显](transactions/show-create.txt) · [请求与签发响应](integration/example.json) · [31 项验收](transactions/transactions.json) · [账务查询](transactions/check.txt) · [锁快照](transactions/locks.json)
 
 |操作|实测|
 |---|---|
