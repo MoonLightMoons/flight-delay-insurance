@@ -25,7 +25,22 @@ SELECT @@gtid_mode, @@log_bin, @@binlog_format;
 
 核对目标库和非空密码套件。连接超时检查网络入口和允许来源，证书错误检查域名、CA 链和系统时间，权限错误由管理员复核库级授权。后端从[配置文件](../../backend/src/main/resources/application.yml)读取前三项。其他成员复现时登记日期、角色、版本、SELECT 1 与 TLS 结果，隐去真实地址及账号。[S1-02 既有连接记录](../sql-evidence/flight-s1-02.md)可交叉核对，本文新增步骤待另一名成员复现。
 
-## 初始化顺序
+## 共享开发库现状
+
+2026-12-17 核验共有 21 张持久表。15 张正式表包括航班运控 7 张、投保 3 张、理赔与申诉 2 张、资金清算 3 张。另有 6 张以 `s103_test_` 开头的投保测试表。成员联调直接连接已分配的库，跳过下方空库初始化。
+
+首次创建保单触发器时，MySQL 返回 1419。管理员在目标实例执行了 `SET PERSIST log_bin_trust_function_creators = ON`，随后用项目账号补建 [bu_policy_guard](../../sql/schema/policy.sql)。该设置作用于整个实例。管理员已核对持久化记录为 ON，以下两个运行值均为 1。此次未重启实例。
+
+~~~sql
+SELECT @@GLOBAL.log_bin_trust_function_creators, @@GLOBAL.persisted_globals_load;
+SELECT trigger_name, event_object_table, action_timing, event_manipulation
+FROM information_schema.triggers
+WHERE trigger_schema = DATABASE() AND trigger_name = 'bu_policy_guard';
+~~~
+
+应返回一条针对 insurance_policy 的 BEFORE UPDATE 触发器记录。[约束与回滚实测](../sql-evidence/settlement.md)
+
+## 隔离空库初始化顺序
 
 管理员为开发与隔离测试分别分配库、账户及来源范围。下列为审批后的空测试库示例，随机口令仅经私密渠道交付。
 
@@ -36,7 +51,7 @@ GRANT SELECT, INSERT, UPDATE, CREATE, INDEX, REFERENCES, TRIGGER, CREATE TEMPORA
  ON test_schema.* TO 'test_builder'@'<允许来源>';
 ~~~
 
-共享开发库已有航班及投保测试数据。全量建表仅在分配的空库中进行，先核对 DATABASE() 与 SHOW TABLES。使用 mysql 客户端从仓库根目录执行，遇错立即停止，DDL 分段提交，重试先核对已有对象。
+全量建表仅在分配的空库中进行，先核对 DATABASE() 与 SHOW TABLES。使用 mysql 客户端从仓库根目录执行，遇错立即停止。DDL 分段提交，重试前分别核对表和触发器。若仅缺保单触发器，解决权限问题后只执行 policy.sql 末尾的 DELIMITER 代码块。
 
 ~~~sql
 SOURCE sql/schema/flight.sql
