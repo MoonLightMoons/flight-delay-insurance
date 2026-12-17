@@ -134,7 +134,15 @@ npm run dev
 
 ### 环境变量配置
 
-前后端在成员本机运行，通过环境变量配置远端数据库及开发代理。实际连接信息由数据库负责人提供。
+后端可直接读取仓库根目录的 `.env`。首次配置时，在仓库根目录执行以下命令，再填写数据库负责人提供的连接信息。
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+[配置模板](.env.example)使用 Java Properties 语法，每行写 `KEY=value`，省略 `export` 和包裹值的引号，反斜杠写成 `\\`。修改后重启后端。同名进程环境变量优先于文件，文件缺失时仍可启动。Git 忽略本机的 `.env`。
+
+通过 Maven Wrapper 执行 `spring-boot:run` 时，插件会将工作目录设为仓库根目录。直接运行 JAR 或使用 IntelliJ IDEA 启动应用主类时，也请将工作目录设为仓库根目录。Spring 仅将文件导入应用配置。前端代理和独立 Python、Node.js 脚本继续按各自的启动说明设置进程环境变量。
 
 | 环境变量 | 默认值 | 适用范围 | 说明 |
 | --- | --- | --- | --- |
@@ -144,7 +152,7 @@ npm run dev
 | `SERVER_PORT` | `8080` | 后端 | 后端 HTTP 服务监听端口 |
 | `API_PROXY_TARGET` | `http://127.0.0.1:8080` | 前端（开发） | Vite `/api` 代理目标地址 |
 
-实际业务运行前，在同一个 PowerShell 终端或 IDE 启动配置中设置以下变量（替换占位符）：
+也可以在启动后端的 PowerShell 终端或 IDE 运行配置中直接设置变量（替换占位符）：
 
 ```powershell
 $env:DB_URL = 'jdbc:mysql://<团队域名>:<端口>/<开发库>?sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'

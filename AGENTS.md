@@ -13,7 +13,7 @@
 
 ## 环境变量与凭据
 
-- 先核对当前启动入口实际读取的变量。通过当前终端、IDE 运行配置或部署密钥注入，修改后重启对应进程。仓库忽略 `.env` 文件，使用前先确认启动器会加载它。新增变量时在对应指南写明用途、必填条件、默认行为和占位示例。
+- Spring Boot 从工作目录导入可选的 `.env`（Java Properties 格式），本地开发使用仓库根目录。进程环境变量优先。新增后端配置时同步更新 [.env.example](.env.example) 和启动说明。独立脚本、前端与 Java 的 `System.getenv` 仍需通过进程环境注入。
 - 后端连接远端库需设置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。JDBC 使用团队域名、`sslMode=VERIFY_IDENTITY` 和 UTC 会话，账号密码单独传入。命令行客户端按需设置 `MYSQL_CLIENT`、`MYSQL_SSL_CA`，Java 使用 JVM 信任库。详见[数据库环境](docs/database/environment.md)。
 - 调整后端 `SERVER_PORT` 时同步核对前端开发代理 `API_PROXY_TARGET`。仅向前端传递可公开的配置，禁止将数据库凭据或模型密钥放进 `VITE_*`、浏览器代码或接口响应。
 - 排障时只报告变量名、是否已设置和脱敏错误。避免打印整份环境、连接串、账号文件或请求头。使用安全输入读取口令，避免写入命令历史、日志、截图、提交和 Issue。
