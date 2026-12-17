@@ -6,6 +6,19 @@
 
 本平台以美国交通统计局（BTS）公开航班数据为基础，面向民航动态运控、旅客航延险投保、参数化自动理赔、资金清算及精算分析等核心场景，构建一套前后端可本地运行、连接团队远端 MySQL 的全栈数据库应用系统，并在真实千万级数据规模下系统验证 MySQL 的索引优化、大表分区、事务与并发控制、主从读写分离及时间点恢复等关键能力。
 
+## 当前进度（2026-12-17）
+
+团队远端 MySQL 8.4.13 已部署 **15 张正式业务表**，另有 6 张 `s103_test_` 投保测试表。日常联调直接连接共享开发库，跳过建表和数据导入。[连接与初始化指南](docs/database/environment.md)
+
+| 模块 | 正式表数 | 已完成的验证 |
+| --- | ---: | --- |
+| 航班运控 | 7 | 24 个月 BTS 数据入库，主表按来源实测 **14,080,679 条**。[全量核验](docs/sql-evidence/flight-s1-02.md) |
+| 保险投保 | 3 | 已部署 `bu_policy_guard`，验证了条款快照保护和保单状态流转。[投保与问答联调](scripts/policy/README.md) |
+| 自动理赔与申诉 | 2 | 验证了重复建案拦截、事件外键和申诉关联。[理赔设计](docs/design/claim.md) |
+| 资金清算 | 3 | 单连接事务验证了保费入账、赔付、防重和回滚。[联合验证记录](docs/sql-evidence/settlement.md) |
+
+查询与精算分析复用上述业务表。理赔与清算的双连接并发实验、主从复制及时间点恢复演练待完成。[精算分析设计](docs/design/analytics.md) · [数据库运维方案](docs/database/operations.md)
+
 ## 建设目标
 
 - **业务体系完整**：覆盖不少于 3 类业务角色与 5 条完整业务流程，贯通“航班查询 → 航延险投保 → 延误状态更新 → 参数化自动理赔 → 资金清算入账”端到端闭环。
@@ -74,9 +87,9 @@
 | --- | --- | --- |
 | 后端 | Java 21、Spring Boot 3.5、MyBatis-Plus、Maven | 按业务模块划分的单体架构，提供 Maven Wrapper |
 | 前端 | Vue 3、TypeScript、Vite、Vue Router | 按业务功能目录划分，通过 `/api` 代理访问后端 |
-| 数据库 | 远端 MySQL | 团队统一提供开发库连接，具体版本与主从部署配置由数据库负责人确认 |
+| 数据库 | 远端 MySQL 8.4.13 | 团队统一分配开发库账号，使用 TLS 校验服务器身份 |
 
-> 具体依赖版本以 `backend/pom.xml` 和 `frontend/package-lock.json` 为准；AI 接入模型及向量库选型由团队在设计阶段统一确认。
+> 具体依赖版本以 `backend/pom.xml` 和 `frontend/package-lock.json` 为准。条款问答使用 Qdrant 混合检索，模型与服务配置见[投保联调指南](scripts/policy/README.md)。
 
 ## 项目结构
 
@@ -84,7 +97,7 @@
 backend/       Spring Boot 后端工程，按业务模块分包
 frontend/      Vue 3 前端工程，各业务模块独立开发
 sql/           建库建表、约束、索引优化及运维演练 SQL 脚本
-scripts/       BTS 数据采集、清洗校验及批量导入脚本
+scripts/       BTS 数据处理、投保与条款问答联调、清算验证脚本
 docs/          开发约定、系统设计、阶段计划与 MySQL 技术验证材料
 ```
 
@@ -98,7 +111,7 @@ docs/          开发约定、系统设计、阶段计划与 MySQL 技术验证�
 
 ### 启动后端
 
-按下方环境变量说明配置团队远端 MySQL 的连接信息，再在仓库根目录执行（也可直接在 IntelliJ IDEA 中导入 `backend/pom.xml`）。仅验证工程骨架时可直接启动。
+业务联调先配置[环境变量](#环境变量配置)，再在同一终端从仓库根目录启动后端。仅检查服务启动时可直接运行以下命令。
 
 ```powershell
 cd backend
@@ -134,12 +147,16 @@ npm run dev
 实际业务运行前，在同一个 PowerShell 终端或 IDE 启动配置中设置以下变量（替换占位符）：
 
 ```powershell
-$env:DB_URL = 'jdbc:mysql://<远端MySQL地址>:<端口>/<数据库名>'
+$env:DB_URL = 'jdbc:mysql://<团队域名>:<端口>/<开发库>?sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'
 $env:DB_USERNAME = '<团队分配的开发账户>'
-# 在本机运行环境中另行设置 DB_PASSWORD
+$env:DB_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host '数据库口令' -AsSecureString)).Password
 ```
 
-表中的默认值来自当前工程配置，仅供工程骨架启动时回退使用。团队成员使用 MySQL 客户端连接指定远端库，执行 `SELECT VERSION();` 和 `SELECT 1;` 核验版本与连通性。数据库实例、开发库、隔离测试库及账户由数据库负责人按照团队方案准备；SQL 实测和导入使用指定库，实际连接参数与凭据通过私下渠道提供。
+表中的默认值仅供工程骨架启动时回退使用。`/api/health` 只检查后端服务。数据库连通性请按[环境指南](docs/database/environment.md)核对可信 CA、目标库及 TLS 会话，并执行 `SELECT VERSION();` 和 `SELECT 1;`。
+
+### 投保与条款问答联调
+
+按[投保联调指南](scripts/policy/README.md)准备客户端和运行环境后，在仓库根目录执行 `python scripts/policy/lab.py --check` 只读检查远端航班样本。执行 `python scripts/policy/lab.py` 可启动投保预览后端和前端。条款问答需额外配置检索及模型服务，交互投保写入使用指定隔离库。
 
 ## 构建与校验
 
@@ -147,6 +164,9 @@ $env:DB_USERNAME = '<团队分配的开发账户>'
 - **前端类型检查与构建**：在 `frontend/` 目录执行 `npm ci && npm run build`。
 
 ## 文档导航
+
+- [公共架构与全局 ER 图](docs/design/common.md) · [投保设计](docs/design/policy.md) · [资金清算与对账](docs/design/finance.md)
+- [条款资料](docs/ai/rag-sources.md) · [理赔问答评测集](docs/ai/rag-evaluation.md)
 
 - [模块与接口开发约定](docs/README.md) — 业务模块划分、包目录规范与公共 API 契约
 - [阶段任务计划与认领流程](docs/plans/README.md) — 团队任务拆解、认领规则与验收标准
