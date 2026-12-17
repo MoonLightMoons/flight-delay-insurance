@@ -1,4 +1,4 @@
-# S1-03 运行与核验
+# 投保与条款问答运行指南
 
 [投保设计](../../docs/design/policy.md) · [条款与评测](../../docs/ai/rag-sources.md) · [复测记录](../../docs/sql-evidence/policy/README.md)
 
@@ -6,7 +6,7 @@
 
 在仓库根目录操作。需要 JDK 21 或兼容版本、Node 24、npm、Python 3.10+ 和支持 TLS 的 MySQL 8 命令行**客户端**。数据库使用团队远端 MySQL。脚本不安装或启动数据库服务，也不建库、创建用户或授予权限。
 
-由 S1-05 私下提供连接参数。以下 PowerShell 示例的占位符需换成团队配置，密码从当前会话的安全输入读取。客户端使用可信 CA 文件，Java 使用 JDK 信任库。若组织使用私有 CA，需同时配置 JVM 信任库。
+由数据库负责人私下提供连接参数。以下 PowerShell 示例的占位符需换成团队配置，密码从当前会话的安全输入读取。客户端使用可信 CA 文件，Java 使用 JDK 信任库。若组织使用私有 CA，需同时配置 JVM 信任库。
 
 ```powershell
 $env:DB_URL = 'jdbc:mysql://<团队域名>:<端口>/<库名>?sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'
@@ -32,7 +32,7 @@ Pop-Location
 
 ## 2　共享库只读预览
 
-航班取自 S1-02 的[公共表](../../sql/schema/flight.sql)与[联调种子](../../sql/seed/flight-policy-fixtures.sql)。团队库已有样本时直接读取，成员无需执行初始化 SQL。
+航班取自航班运控模块的[公共表](../../sql/schema/flight.sql)与[联调种子](../../sql/seed/flight-policy-fixtures.sql)。团队库已有样本时直接读取，成员无需执行初始化 SQL。
 
 ```powershell
 python scripts/policy/verify.py
@@ -120,7 +120,7 @@ $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 
 ## 4　共享库小样本投保
 
-[小样本脚本](shared_check.py)和 [Spring 集成用例](../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java)沿用第 1 节的远端连接和第 3 节的问答配置。运行前核对目标库名、服务配置和 S1-02 的模拟航班。直接执行脚本只生成 DDL。
+[小样本脚本](shared_check.py)和 [Spring 集成用例](../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicySharedIT.java)沿用第 1 节的远端连接和第 3 节的问答配置。运行前核对目标库名、服务配置和航班运控的模拟航班。直接执行脚本只生成 DDL。
 
 ### 4.1　复核已经签发的两张测试保单
 
@@ -156,8 +156,8 @@ python scripts/policy/shared_check.py --run
 
 下列完整联调使用原始表名和两日种子。锁观察、故障触发器及性能造数仅在指定的独立环境进行。共享库的小样本验证按第 4 节执行。
 
-1. S1-05 确认专用隔离库、账户、TLS、写入时段与权限。仅在该空库内按顺序部署 [S1-02 航班表](../../sql/schema/flight.sql)、[模拟准备金](../../sql/policy/demo/reserve.sql)、[旅客和投保三表及触发器](../../sql/schema/policy.sql)、[模拟钱包、流水及产品](../../sql/policy/demo/sample.sql)。模拟钱包的表注释为 `S1-03_ISOLATED`，正式资金表不使用此标志。
-2. 在隔离库中用 [S1-02 种子脚本](../../sql/seed/flight-policy-fixtures.sql) 准备航班。演示需要一天，完整并发回归需要两天。示例在已选中隔离库的 mysql 客户端中从仓库根目录执行。
+1. 数据库负责人确认专用隔离库、账户、TLS、写入时段与权限。仅在该空库内按顺序部署 [航班表](../../sql/schema/flight.sql)、[模拟准备金](../../sql/policy/demo/reserve.sql)、[旅客和投保三表及触发器](../../sql/schema/policy.sql)、[模拟钱包、流水及产品](../../sql/policy/demo/sample.sql)。模拟钱包的表注释为 `S1-03_ISOLATED`，正式资金表不使用此标志。
+2. 在隔离库中用 [航班联调种子脚本](../../sql/seed/flight-policy-fixtures.sql) 准备航班。演示需要一天，完整并发回归需要两天。示例在已选中隔离库的 mysql 客户端中从仓库根目录执行。
 
 ```sql
 SET @s102_fixture_date = DATE_ADD(UTC_DATE(), INTERVAL 14 DAY);
@@ -166,7 +166,7 @@ SET @s102_fixture_date = DATE_ADD(UTC_DATE(), INTERVAL 15 DAY);
 SOURCE sql/seed/flight-policy-fixtures.sql
 ```
 
-3. 在新的终端用第 1 节的配置连接该隔离库，再将 `POLICY_TEST_DB` 设为 S1-05 确认的精确库名。写入入口同时检查显式模式、JDBC 库名、服务端 DATABASE() 与隔离钱包标志。缺少任一条件都会停止。脚本不自动初始化或重置数据。
+3. 在新的终端用第 1 节的配置连接该隔离库，再将 `POLICY_TEST_DB` 设为数据库负责人确认的精确库名。写入入口同时检查显式模式、JDBC 库名、服务端 DATABASE() 与隔离钱包标志。缺少任一条件都会停止。脚本不自动初始化或重置数据。
 4. 下列场景分开执行，先确认环境和权限。每次完整回归或性能实验需使用干净的隔离数据，已有保单或流水时退出。
 
 |场景|命令|作用范围|
@@ -176,4 +176,4 @@ SOURCE sql/seed/flight-policy-fixtures.sql
 |业务回归|`python scripts/policy/verify.py --integration`|两日种子按日期、航线、状态匹配 ID，运行 RC/RR、行锁、投保、回滚、并发。如已配置检索服务，同时核验保单问答。需允许读取相应锁等待记录，并在隔离库创建和移除故障触发器|
 |索引实验|`python scripts/policy/verify.py --performance`|仅在专用性能隔离库中写入[3 万张模拟历史保单](../../sql/policy/demo/scale.sql)及测试行程，运行执行计划和交替计时|
 
-写入实验结果保存在 `POLICY_LAB_HOME/evidence` 下，不覆盖已归档的实测记录。跨模块验收还需 S1-05 的正式资金接口、S1-01 的登录身份和 S1-04 的保单快照联调。
+写入实验结果保存在 `POLICY_LAB_HOME/evidence` 下，不覆盖已归档的实测记录。跨模块验收还需联调正式资金接口、登录身份和理赔使用的保单快照。

@@ -1,4 +1,4 @@
-# S1-01 航班查询与精算分析 Agent 设计
+# 航班查询与精算分析 Agent 设计
 
 - 负责人：hjy
 - 版本：v0.1（第一阶段设计稿）
@@ -135,7 +135,7 @@ LIMIT :limit;
 | 查询 | 现有索引与优化方向 | 验证 |
 | --- | --- | --- |
 | 按日期及航司检索 | 主键 (flight_date, flight_id)，联合 (carrier_id, flight_date, flight_id) | EXPLAIN 按 partitions、key、rows 比较日期范围及航司条件 |
-| 航线查询 | 已建 `idx_flight_schedule_route_date(origin_airport_id, destination_airport_id, flight_date)` | [ATL → MIA 查询实测](../sql-evidence/flight-s1-02.md#千万级航线查询)，后续比较缺失前导列与覆盖投影 |
+| 航线查询 | 已建 `idx_flight_schedule_route_date(origin_airport_id, destination_airport_id, flight_date)` | [ATL → MIA 查询实测](../sql-evidence/flight-import-and-query.md#千万级航线查询)，后续比较缺失前导列与覆盖投影 |
 | 航线延误统计 | 日期分区裁剪，按实际过滤与聚合增加有限索引；从库聚合 | 基准全量聚合与裁剪、覆盖索引对比，确认结果行数及分母一致 |
 | 归因统计 | `flight_delay_cause(flight_id)` 主键；对事实先按日期/状态筛选再连接 | EXPLAIN 比较连接顺序和过滤后行数；一对零或一确保基数正确 |
 | 资金精算 | 已建 `idx_fund_period(occurred_at, transaction_id)` | 按币种及时间聚合，对照模拟流水手算结果，再评估候选索引 `(currency, occurred_at, business_type)` |
@@ -222,7 +222,7 @@ flowchart TD
 ### 4.3 SQL 校验与执行链路
 
 - 查询工具只允许调用审查过的 SELECT 模板或授权视图；大模型输出工具名及参数而非任意 SQL 文本。由服务端根据枚举选择模板和固定投影，所有值使用 MyBatis/JDBC 参数绑定，禁止将模型文字拼接为 SQL、表名、排序表达式或函数。
-- 在模板注册阶段进行 SQL 静态解析，检查单条只读 SELECT、允许的表/视图、列、连接及函数；拒绝写入、DDL、多语句、锁定读取、调用存储过程和文件读写。执行前校验模板标识、参数、日期、行数、权限与数据源；执行账号仅授予公共航班投影、归因、基础资料和必要的聚合结算视图 SELECT 权限。具体授权视图例如 `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_settlement_daily`（仅按日币种聚合），由 S1-02、S1-05 落地并确认。
+- 在模板注册阶段进行 SQL 静态解析，检查单条只读 SELECT、允许的表/视图、列、连接及函数；拒绝写入、DDL、多语句、锁定读取、调用存储过程和文件读写。执行前校验模板标识、参数、日期、行数、权限与数据源；执行账号仅授予公共航班投影、归因、基础资料和必要的聚合结算视图 SELECT 权限。具体授权视图例如 `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_settlement_daily`（仅按日币种聚合），由航班运控与数据库负责人落地并确认。
 - 从库 Agent 账号与普通业务账号隔离，使用专用数据源独立连接池；服务端最大返回 100 行、SQL 执行时间 5 秒、单次 Agent 请求最多 3 次工具调用、总体请求 30 秒、分析账号并发初值 2（后续压测调优）。SQL 侧设置 LIMIT（允许多取一行判断是否截断，实际回传最多 100 行）与 MySQL SELECT 执行时限，JDBC 设置 query timeout/max rows，超时应取消执行并回收连接。对无法在限定时间完成的长区间查询提示缩小范围或使用预聚合报表。
 - 读取从库数据水位，复制不可用/过度滞后（初值 60 秒，待联审确认）或权限失败时返回错误，查询不回退主库。工具输出按列类型序列化，披露样本数、覆盖、时间范围和口径版本。日志记录查询 ID、模板名、经过脱敏的参数、执行时长、行数、数据源及失败原因；不记录密钥或旅客隐私。
 - 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；模型答案必须引用工具结果中的字段与数值，后端返回原始类型化结果以便核验。模型生成内容作为解释文本显示，图表数值由后端直接从查询结果生成。

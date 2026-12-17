@@ -23,7 +23,7 @@ SHOW SESSION STATUS LIKE 'Ssl_cipher';
 SELECT @@gtid_mode, @@log_bin, @@binlog_format;
 ~~~
 
-核对目标库和非空密码套件。连接超时检查网络入口和允许来源，证书错误检查域名、CA 链和系统时间，权限错误由管理员复核库级授权。后端从[配置文件](../../backend/src/main/resources/application.yml)读取前三项。其他成员复现时登记日期、角色、版本、SELECT 1 与 TLS 结果，隐去真实地址及账号。[S1-02 既有连接记录](../sql-evidence/flight-s1-02.md)可交叉核对，本文新增步骤待另一名成员复现。
+核对目标库和非空密码套件。连接超时检查网络入口和允许来源，证书错误检查域名、CA 链和系统时间，权限错误由管理员复核库级授权。后端从[配置文件](../../backend/src/main/resources/application.yml)读取前三项。其他成员复现时登记日期、角色、版本、SELECT 1 与 TLS 结果，隐去真实地址及账号。[航班导入时的连接记录](../sql-evidence/flight-import-and-query.md)可交叉核对，本文新增步骤待另一名成员复现。
 
 ## 共享开发库现状
 
@@ -66,6 +66,6 @@ SHOW TABLES;
 
 ## 容量估算
 
-[两年 14,080,679 条航班](../sql-evidence/flight-s1-02.md)对应本次 information_schema.tables 的 data_length + index_length 估值，标识 2,782,904,320 字节，明细 3,065,446,400 字节，归因 145,424,384 字节，合计约 5.58 GiB。相同分布每千万条约 3.96 GiB。首期建议每节点至少为当前航班表预留三倍空间约 17 GiB，覆盖在线数据、重建副本和增长。另计业务表、暂存、binlog 日增量乘保留天数、异地备份。实际剩余磁盘和物理内存须由实例控制台核实。
+[两年 14,080,679 条航班](../sql-evidence/flight-import-and-query.md)对应本次 information_schema.tables 的 data_length + index_length 估值，标识 2,782,904,320 字节，明细 3,065,446,400 字节，归因 145,424,384 字节，合计约 5.58 GiB。相同分布每千万条约 3.96 GiB。首期建议每节点至少为当前航班表预留三倍空间约 17 GiB，覆盖在线数据、重建副本和增长。另计业务表、暂存、binlog 日增量乘保留天数、异地备份。实际剩余磁盘和物理内存须由实例控制台核实。
 
 384 MiB 约覆盖上述数据与索引的 6.7%。压测前后采集 SHOW GLOBAL STATUS 中 Innodb_buffer_pool_reads、Innodb_buffer_pool_read_requests、Threads_connected、Created_tmp_disk_tables 的增量或峰值，并比较查询 P95。按可用内存扣除系统、峰值连接与排序临时区后评估扩大缓存，验证无交换和延迟恶化再申请变更。

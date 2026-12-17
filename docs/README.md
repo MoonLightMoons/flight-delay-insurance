@@ -8,7 +8,7 @@
 | --- | --- |
 | 首次运行与联调 | [启动前后端](../README.md#快速开始) · [连接远端 MySQL](database/environment.md) · [投保预览与写入范围](../scripts/policy/README.md) |
 | 核对跨模块依赖 | [全局 ER 图、字段和接口契约](design/common.md) · [建表脚本](../sql/schema/) |
-| 复核真实航班数据 | [BTS 数据来源与清洗](data/bts-source.md) · [逐月对账及执行计划](sql-evidence/flight-s1-02.md) |
+| 复核真实航班数据 | [BTS 数据来源与清洗](data/bts-source.md) · [逐月对账及执行计划](sql-evidence/flight-import-and-query.md) |
 | 调试条款问答 | [资料来源](ai/rag-sources.md) · [理赔评测集](ai/rag-evaluation.md) · [投保与问答实测](sql-evidence/policy/README.md) |
 | 核对验收进度 | [第一阶段交付物](plans/01-data-and-design.md) · [实验记录索引](sql-evidence/README.md) · [复制与恢复方案](database/operations.md) |
 

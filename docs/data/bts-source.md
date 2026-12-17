@@ -1,4 +1,4 @@
-# S1-02 BTS 航班数据来源与清洗
+# BTS 航班数据来源与清洗
 
 使用 `Reporting Carrier On-Time Performance (1987-present)` 的 2024 年 1 月至 2025 年 12 月月包。该数据覆盖向 BTS 报告的美国国内直达航班，含取消和改降。文件名为 `On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{year}_{month}.zip`，月份不补零。24 个原包共 709,735,704 字节，直接流式读取 ZIP 内 CSV。[官方月包](https://transtats.bts.gov/PREZIP/) · [BTS 字段和码表](https://www.transtats.bts.gov/DL_SelectFields.aspx?QO_fu146_anzr=b0-gvzr&gnoyr_VQ=FGJ)
 

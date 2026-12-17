@@ -1,8 +1,8 @@
-# S1-05 资金清算
+# 资金清算
 
 ## 表与账户
 
-按[环境指南](../database/environment.md)建表。[准备金](../../sql/schema/reserve.sql)先于产品建表，避免循环依赖。[钱包和流水](../../sql/schema/finance.sql)在保单及理赔之后创建。复用[投保](policy.md)的 PremiumPort 和[理赔](claim.md)的审批状态。模拟钱包标志仅用于 S1-03 演示。
+按[环境指南](../database/environment.md)建表。[准备金](../../sql/schema/reserve.sql)先于产品建表，避免循环依赖。[钱包和流水](../../sql/schema/finance.sql)在保单及理赔之后创建。复用[投保](policy.md)的 PremiumPort 和[理赔](claim.md)的审批状态。模拟钱包标志仅用于保险投保演示。
 
 - 每个资金池由 reserve_id 标识，每位旅客一个钱包。准备金取签发时锁定的 reserve_id，钱包按保单 passenger_id 定位。服务端比对双方归属、快照及币种。初版限 CNY，金额 DECIMAL(19,2)，Java BigDecimal 拒绝超出两位的非零小数，API 传两位小数字符串。
 - 一笔流水记双方账户，金额严格为正。保费 PREMIUM 为钱包 OUT、准备金 IN，赔付 PAYOUT 相反。业务号由 business_type 与 policy_id 组成，联合唯一。赔付必须带唯一 claim_id，复合外键确保同单，保费必须留空。应用对流水仅 SELECT、INSERT。按账户、发生时间、流水号建索引，跨账户报表走时间索引。

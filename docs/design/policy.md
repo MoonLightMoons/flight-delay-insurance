@@ -1,4 +1,4 @@
-# S1-03　保险产品与投保设计
+# 保险产品与投保设计
 
 责任人 hjw　｜　基线 [公共设计](common.md)　｜　[条款来源](../ai/rag-sources.md)　｜　[实测](../sql-evidence/policy/README.md)　｜　[复现](../../scripts/policy/README.md)
 
@@ -8,7 +8,7 @@
 2. 旅客选具体航班实例。根据 flight_id 在 flight_identity 取得出发日期与始发机场时区，用 (flight_date, flight_id) 查分区表 flight_schedule。航班号跨日复用，不能代替实例主键。仅模拟计划航班可投保，历史 BTS 记录供回放和分析。
 3. 服务端取旅客身份、验证产品和航班状态。起飞地当地时刻用机场 IANA 时区换成 UTC。夏令时重叠、缺失时刻或未知时区都暂停受理。购买时和生效前各检查一次截止时间。
 4. 在一个主库事务中写待生效保单，收取保费、登记流水、置 ACTIVE。成功才返回保单号。异常回滚全部变更。
-5. 旅客查询自己的列表和详情。S1-04 按 policy_id 取保单、条款快照、保障起止时间和准备金归属，后续按航班事件判断赔付，案件与赔付防重由下游完成。
+5. 旅客查询自己的列表和详情。理赔模块按 policy_id 取保单、条款快照、保障起止时间和准备金归属，后续按航班事件判断赔付，案件与赔付防重由下游完成。
 
 ```mermaid
 sequenceDiagram
@@ -50,7 +50,7 @@ sequenceDiagram
 |ACTIVE|CANCELLED|仅为将来经授权的撤销预留。涉及退款及撤销时刻的流程待联审|
 |EXPIRED、CANCELLED|无|终态仍占用旅客与航班唯一键，初版不开放重投|
 
-当前接口开放签发和查询。到期批处理及撤单退款不在 S1-03 初版操作入口中。禁止直接改库模拟退款。
+当前接口开放签发和查询。到期批处理及撤单退款暂未开放。禁止直接改库模拟退款。
 
 ## 3　表设计及约束
 
@@ -144,7 +144,7 @@ GET /api/policies/1
 
 ## 6　团队接入
 
-- S1-01 确认账号到 passenger_id 的可信映射及管理员角色。演示身份用于隔离环境及[共享库专用测试表](../sql-evidence/policy/shared-check.json)。
-- S1-02 的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
-- S1-04 根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
-- S1-05 先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。
+- 公共架构负责人确认账号到 passenger_id 的可信映射及管理员角色。演示身份用于隔离环境及[共享库专用测试表](../sql-evidence/policy/shared-check.json)。
+- 航班运控模块的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
+- 理赔模块根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
+- 资金清算模块先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。

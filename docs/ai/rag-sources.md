@@ -1,4 +1,4 @@
-# 条款问答与资料登记　S1-03
+# 条款问答与资料登记
 
 ## 1　资料登记与边界
 
@@ -63,11 +63,11 @@ flowchart TD
 
 |入口|请求示例|业务依据|
 |---|---|---|
-|共享库只读预览|`{"flightId":"1025","question":"最晚什么时候能投保"}`|仅取 S1-02 可选模拟航班，配合已审核的课程标准版 v1.0 计算截止时间|
+|共享库只读预览|`{"flightId":"1025","question":"最晚什么时候能投保"}`|仅取可选的模拟航班，配合已审核的课程标准版 v1.0 计算截止时间|
 |投保前|`{"productId":"2","flightId":"1024","question":"保费和截止时间是多少"}`|查询 insurance_product，可选关联航班与机场时区|
 |投保后|`{"policyId":"1","question":"这班能赔吗"}`|校验保单归属，取签发时的 termsSnapshot、保单状态和该单绑定的航班，禁止另传产品或航班|
 
-[后端控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)从 MySQL 取业务事实，只将审核所需字段交给[条款服务](../../scripts/policy/rag/serve.mjs)。保单号、旅客、钱包、资金池和数据库凭据均不加入模型提示。用户输入会交给所配置的服务，问题中应避免个人信息。到达事件时间须落在保障起止的左闭右开区间，已有保单同时核对状态与实际到达延误。取消、改降和关键记录缺失时展示相应条文和核验提示。S1-04 负责正式理赔和申诉，试算不改变业务状态。
+[后端控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)从 MySQL 取业务事实，只将审核所需字段交给[条款服务](../../scripts/policy/rag/serve.mjs)。保单号、旅客、钱包、资金池和数据库凭据均不加入模型提示。用户输入会交给所配置的服务，问题中应避免个人信息。到达事件时间须落在保障起止的左闭右开区间，已有保单同时核对状态与实际到达延误。取消、改降和关键记录缺失时展示相应条文和核验提示。理赔模块负责案件处理与申诉，试算不改变业务状态。
 
 成功响应 data 含 answer、mode 和 citations，有业务事实时附 context，有试算时附 trial，生成通过时附 model。引用含 id、title、version、article、body、kind、url、sha256 和 score。模拟条款的 url 指向清单内同名 id，公开资料链接原文。400 表示输入错误，404 表示无记录或无权读取，429 表示请求过多，503 表示服务不可用。
 
