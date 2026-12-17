@@ -2,19 +2,15 @@
 
 本目录用于集中归档各业务模块的 MySQL 技术实验记录与实证材料，作为课程验收和答辩的核心依据。所有性能数据、执行计划及恢复结果均须来自真实运行环境。
 
-## 建议目录组织
+## 按验证目标查阅
 
-按业务模块或实验主题分类保存（命名清晰、可追溯）：
+| 验证目标 | 记录与范围 | 复现入口 |
+| --- | --- | --- |
+| 航班规模、分区与索引 | [航班入库与查询](flight-s1-02.md)涵盖 24 个月对账、主表计数和 ATL → MIA 执行计划 | [全量核验 SQL](../../sql/ops/flight-bts-verify.sql) · [航线查询对照](../../sql/optimization/flight-bts-route-explain.sql) |
+| 投保与条款问答 | [投保记录](policy/README.md)按日期列出团队库小样本、隔离环境事务和检索评测 | [投保联调步骤](../../scripts/policy/README.md) |
+| 理赔与资金一致性 | [联合验证](settlement.md)记录正式表外键、触发器和单连接回滚。脚本仅复现临时表用例 | [清算回归脚本](../../scripts/verify_settlement.py) |
 
-```text
-docs/sql-evidence/
-├── flight/       # 千万级数据导入、Range 分区裁剪、航班查询索引优化
-├── policy/       # 联合索引失效分析、唯一约束防重、事务隔离级别实验
-├── claim/        # 自动理赔幂等防重、MVCC、并发锁竞争与死锁分析
-├── finance/      # 准备金热点行锁优化、资金一致性压测、对账核验
-├── analytics/    # 复杂 JOIN、覆盖索引、深分页优化、Agent 只读查询性能
-└── ops/          # 主从复制状态、读写分离验证、binlog 时间点恢复演练
-```
+理赔双连接锁等待实验见[待复测步骤](settlement.md#待隔离库复测与联审)。主从复制、读写分离、binlog 恢复与 Agent 视图授权处于[方案设计阶段](../database/operations.md)，实际演练后再归档输出。
 
 ## 实验记录必备要素
 

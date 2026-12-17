@@ -1,11 +1,11 @@
 # S1-01 公共架构与跨模块接口设计
 
 - 负责人：hjy（公共架构、查询与精算分析）
-- 版本：v0.1（第一阶段启动对齐稿）
+- 更新日期：2026-12-17（第一阶段联审稿）
 - 范围：五大业务模块共享的数据契约、模块依赖、接口和全局 ER 图
 - 依据：[项目 README](../../README.md)、[模块与接口开发约定](../README.md)、[第一阶段计划](../plans/01-data-and-design.md)
 
-本稿供各模块负责人并行设计使用。2026-12-03 检查仓库及远端分支时，仅有公共工程骨架，四个业务模块的详细设计和 DDL 尚待汇总。本稿中的表名、枚举及新增接口均为 S1-01 提出的初版契约。第 2 天逐项复核并记录各模块确认结果后定稿。
+远端开发库已部署 15 张核心表。下文列出跨模块字段、关联和接口设计。实际建表与事务验证见[航班入库记录](../sql-evidence/flight-s1-02.md)和[理赔清算记录](../sql-evidence/settlement.md)。接口联审与并发验证进度见第 6 节。
 
 ## 1. 开发环境与系统架构
 
@@ -69,9 +69,9 @@ flowchart LR
 
 ### 2.2 千万级航班分区与全局引用
 
-MySQL InnoDB 分区表不支持外键或作为外键被引用，且分区列须包含于每个唯一键内。参考 MySQL 8.4 官方手册 [分区与存储引擎限制](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-storage-engines.html) 和 [分区键与唯一键规则](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-partitioning-keys-unique-keys.html)。以下为待 S1-02、S1-05 在目标版本实测确认的方案。
+MySQL InnoDB 分区表不支持外键或作为外键被引用，且分区列须包含于每个唯一键内。参考 MySQL 8.4 官方手册 [分区与存储引擎限制](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-storage-engines.html) 和 [分区键与唯一键规则](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/partitioning-limitations-partitioning-keys-unique-keys.html)。实际表结构见[航班 DDL](../../sql/schema/flight.sql)。
 
-- `flight_identity` 为非分区 InnoDB 标识表，`flight_id BIGINT PRIMARY KEY`，同时保存不可变 `flight_date DATE`。自然键候选为 `(data_source, flight_date, carrier_id, flight_number, origin_airport_id, destination_airport_id, scheduled_departure_local)`，上述自然键字段均须非空，无法确认自然键的记录进入清洗待核查队列，使用唯一约束避免重复导入。BTS 重复与冲突样本需按原始字段核对，不能直接覆盖不同航班。
+- `flight_identity` 为非分区 InnoDB 标识表，`flight_id BIGINT PRIMARY KEY`，同时保存不可变 `flight_date DATE`。自然唯一键 `uk_flight_identity_natural` 为 `(data_source, flight_date, carrier_id, flight_number, origin_airport_id, destination_airport_id, scheduled_departure_local)`，上述自然键字段均须非空，无法确认自然键的记录进入清洗待核查队列，使用唯一约束避免重复导入。BTS 重复与冲突样本需按原始字段核对，不能直接覆盖不同航班。
 - `flight_schedule` 为事实主表，按 `flight_date` 使用 `RANGE COLUMNS` 月度分区，主键 `(flight_date, flight_id)`，包含机场、航司、时刻、状态和到达/出发延误等字段。所有其他唯一键必须含 `flight_date`。数据来源、日期及航司/机场标识等重复字段用于分区裁剪及索引检索；它们与标识表的值须强一致。
 - 新建与导入在同一事务内取得或插入标识记录，按其确定的日期写入唯一航班明细；重试按自然键复用 ID。日期修正须由运控服务检查引用后同步变更，日常更新不得改变自然键或路由日期。导入批次核对标识与明细一一对应、航司/机场合法，以及同一 `flight_id` 不跨日期重现；异常进入待核查记录。
 - 保单等非分区业务表以 `flight_id` 外键引用 `flight_identity`；读取明细用标识表的 `flight_date` + `flight_id` 定位分区表，避免按 ID 扫描全分区。分区事实表中的关联由写入服务、同事务导入与定期一致性核验实现。
@@ -244,10 +244,10 @@ erDiagram
 | --- | --- |
 | flight（7 张） | `carrier`、`airport`、`aircraft`、`flight_identity`、`flight_schedule`、`flight_delay_cause`、`flight_operation_log`；自然键去重，`(flight_id, version)` 日志唯一，调度明细与标识 1:1 |
 | policy（3 张） | `passenger`、`insurance_product`、`insurance_policy`；`UNIQUE(passenger_id, flight_id)`，产品保留条款版本，保单以 `reserve_id` 保存投保时的准备金归属，快照保存金额、币种、延误阈值、免责及赔付规则 |
-| claim（2 张） | `insurance_claim`、`claim_appeal`；`UNIQUE(policy_id)`，同一案件记录多次历史申诉，限制同一案件同时存在一条未结束的申诉；首个争议申诉可由保单生成待审核案件 |
+| claim（2 张） | `insurance_claim`、`claim_appeal`；`UNIQUE(policy_id)`，同一案件记录多次历史申诉，限制同一案件同时存在一条未结束的申诉；仅允许旅客对本人 REJECTED 案件发起申诉，受理通过后案件转回 PENDING |
 | finance（3 张） | `insurance_reserve`、`passenger_wallet`、`fund_transaction`；旅客钱包唯一，余额非负。每笔保费/赔付有且仅有一条结算流水，使用 `UNIQUE(business_type, policy_id)` 保证单次同类业务防重，赔付同时关联唯一 `claim_id`，保费的 `claim_id` 为 NULL；校验案件对应保单、钱包与准备金归属 |
 
-共 15 张候选表（含 1 张航班全局标识表），符合至少 10 张核心业务表的数量要求。理赔、申诉通过保单追溯旅客和航班；资金流水的 `policy_id` 与赔付的 `claim_id` 均用于账务溯源，必须在事务内核验一致；准备金及钱包的币种与保单快照一致。流水展示双方账户、一笔精确金额、业务类型（PREMIUM 为钱包至准备金，PAYOUT 为准备金至钱包），按账户视角推导 IN/OUT；双边余额对账使用同一业务流水。
+共 15 张正式表（含 1 张航班全局标识表），符合至少 10 张核心业务表的数量要求。理赔、申诉通过保单追溯旅客和航班；资金流水的 `policy_id` 与赔付的 `claim_id` 均用于账务溯源，必须在事务内核验一致；准备金及钱包的币种与保单快照一致。流水展示双方账户、一笔精确金额、业务类型（PREMIUM 为钱包至准备金，PAYOUT 为准备金至钱包），按账户视角推导 IN/OUT；双边余额对账使用同一业务流水。
 
 按 flight.sql → reserve.sql → policy.sql → claim.sql → finance.sql 执行。理赔引用本次判责的运控日志，申诉以生成列限制同一案件同时只受理一次。赔付以 (claim_id, policy_id) 复合外键校验归属。
 
@@ -340,17 +340,16 @@ erDiagram
 
 | 待核对设计/负责人 | 必须核对的内容 | 初版解决方式 | 当前状态 |
 | --- | --- | --- | --- |
-| `flight.md`、`flight.sql`（S1-02 / tyj） | 航班唯一粒度、`flight_id`、日期分区、机场/航司标识、BTS 清洗、状态与五类归因 | 全局标识表＋分区明细；统一到达延误与有效样本口径 | 待负责人确认自然键及 DDL |
+| `flight.md`、`flight.sql`（S1-02 / tyj） | 航班唯一粒度、`flight_id`、日期分区、机场/航司标识、BTS 清洗、状态与五类归因 | 全局标识表＋分区明细；统一到达延误与有效样本口径 | 已完成全量入库核验 |
 | `policy.md`、`policy.sql`（S1-03 / hjw） | 旅客/产品/保单 ID、重复投保唯一键、保单状态、条款与保费 | FK 引用航班标识；快照包含准备金归属及赔付规则；保费事务 | 初稿已编写，待联审 |
 | `claim.md`、`claim.sql`（S1-04 / zcx） | `claim_id`、保单关系、触发事件、申诉状态、幂等唯一键 | 每保单最多一理赔；通过保单追溯旅客与航班；结算后 PAID | 初稿已编写，待联审 |
 | `finance.md`、`finance.sql`（S1-05 / hgj） | 钱包/准备金/流水 ID、金额币种、业务唯一键、锁顺序、主从账户 | DECIMAL 精确核算；统一双边结算流水；主库事务与从库 Agent 账号 | 初稿已编写，待联审 |
 | `analytics.md`（S1-01 / hjy） | 与公共契约一致的过滤条件、状态、数据粒度、统计输出及查询工具 | 公共 ID 字符串、日期半开区间、15 分钟到达延误标准、授权从库聚合 | 初稿已编写 |
 
-第二天执行以下检查：
+后续联审清单
 
-- [ ] 收集其他四个模块 `docs/design/` 下的设计与 `sql/schema/` 下的 DDL，核对核心 ID 的 SQL、Java、API 类型。
-- [ ] 逐个核对 FK/逻辑关联、自然键及基数，连接团队指定的远端测试库执行建表与约束验证；确认日期分区明细能按全局 ID 正确定位。
-- [ ] 查找重复字段（旅客/航班关联、状态、金额、版本）及可能不一致之处，明确权威来源和必要快照；修订 ER 图为实际设计和实际表数。
+- [ ] 对照已部署的 DDL 核对各模块 Java 类型与接口序列化，重点检查 BIGINT 标识和定点金额。
+- [ ] 联调运控更正事件，核对分区日期、保单快照及理赔关联，验证重复通知与迟到通知。
 - [ ] 核对各接口路径、必填入参、分页字段、响应和错误码，确认前端可并行联调。
 - [ ] 联审投保/赔付事务、日志事件重试、金额/币种与幂等性；从库范围与 Agent 工具逐项授权。
 - [ ] 将已确认项、改动内容、负责人、未决事项写入本表，安排至少一名组员复现启动。完成后更新 S1-01 认领状态。
@@ -365,6 +364,6 @@ erDiagram
 | 后端启动 | Spring Boot 3.5.16 在 8080 启动；直接健康检查返回 HTTP 200，code=0、data.status=UP |
 | 前端启动 | Vite 7.3.8 在 5173 启动，经 /api 代理健康检查返回同样结果 |
 | 页面渲染 | 在本地浏览器从工作台逐一点击五个导航链接，`/` 工作台、`/flights` 航班运控、`/policies` 保险投保、`/claims` 理赔管理、`/finance` 资金清算、`/analytics` 精算分析均实际渲染对应标题并显示“后端在线”；五个业务页面均显示现有“模块待开发”占位内容 |
-| 数据库连接 | 2026-12-03 的工程骨架健康检查未验证 MySQL 连接。2026-12-07 更新环境约定为远端 MySQL，实际连通性、分区 DDL 与读写分离待实测 |
+| 数据库连接 | 当日仅检查应用进程。2026-12-17 的远端连接与配置见[数据库环境](../database/environment.md) |
 
-目前单元测试提示 Mockito 动态 agent 与尚未定义业务 Mapper 的警告，构建成功。六个页面的基础可访问性与健康检查属于工程骨架验证，业务接口和跨模块数据库约束将在模块开发后联调。组员环境复现、设计确认与第 2 天汇总仍待进行。
+当日单元测试出现 Mockito 动态 agent 和业务 Mapper 尚未定义的警告，构建成功。后续投保页面与条款问答的联调结果见[投保验证](../sql-evidence/policy/README.md)。

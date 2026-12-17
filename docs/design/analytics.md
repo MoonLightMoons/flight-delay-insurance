@@ -97,13 +97,13 @@
 - 日期区间按 `fund_transaction.occurred_at` UTC 的结算发生日期（左闭右开）；币种必填，分组 DAY 或 MONTH。仅统计已经提交的流水，每个业务结算记录只计一次。
 - 返回 `premiumCount`、`premiumAmount`、`payoutCount`、`payoutAmount`、`cashPayoutRatio`（赔款总额 / 保费总额，保费为 0 时 null；可能 >1）、`currency`、数据来源与时间范围。金额使用两位小数的 JSON 字符串，按币种分别汇总。
 - 样本：3 笔保费 100.00、50.00、50.00，2 笔赔付 120.00、30.00；保费 200.00，赔款 150.00，结算赔付比 0.7500。使用资金结算期间的现金收支口径，未来如需保险精算意义的已赚保费赔付率，应定义已赚保费、已发生赔款与未决准备金等数据。
-- 此场景使用模拟业务流水，结果标注 SIMULATED，实际表字段与只读聚合视图需和 S1-05 确认。
+- 此场景使用模拟业务流水，结果标注 SIMULATED，流水字段见[资金清算设计](finance.md)，只读聚合视图待按[运维方案](../database/operations.md)部署。
 
 ## 3. 查询实现与数据库性能验证设计
 
 ### 3.1 SQL 基准口径与索引
 
-以下为基准模板示例，字段遵循 [公共架构设计](common.md)，所有外部输入通过 JDBC/MyBatis 绑定参数，目标 MySQL 版本及最终表名待 DDL 协调。运行 SQL 与 EXPLAIN 时通过 MySQL 客户端连接团队指定的远端开发库或隔离测试库，实际性能验证采用相同实例和测试条件。
+以下为基准模板示例，字段遵循 [公共架构设计](common.md)，所有外部输入通过 JDBC/MyBatis 绑定参数，表名对应[远端 MySQL 8.4.13](../database/environment.md) 中的正式表。运行 SQL 与 EXPLAIN 时通过 MySQL 客户端连接团队指定的远端开发库或隔离测试库，实际性能验证采用相同实例和测试条件。
 
 **航线延误率基准模板**（仅传必填日期及排名限制；可选筛选由服务端组合预定义条件）：
 
@@ -130,15 +130,15 @@ LIMIT :limit;
 
 服务端由 total、eligible、cancelled、diverted 推导 excludedOtherFlights，以完整精度计算 onTimeRate。无排名场景保留零分母分组并返回 null。归因查询严格使用 `arrived + delay >= 15` 过滤及五类有效值检查；天气严重排名使用 E 左连接原因表，先判断 <15 分钟或具有已知天气归因才计天气有效样本，再计算 >阈值的分子。
 
-候选索引与实测计划：
+索引现状与验证计划
 
-| 查询 | 候选索引 / 优化 | 验证 |
+| 查询 | 现有索引与优化方向 | 验证 |
 | --- | --- | --- |
 | 按日期及航司检索 | 主键 (flight_date, flight_id)，联合 (carrier_id, flight_date, flight_id) | EXPLAIN 按 partitions、key、rows 比较日期范围及航司条件 |
-| 航线查询 | (origin_airport_id, destination_airport_id, flight_date, flight_id) | 比较全条件、缺失前导列及覆盖投影下的计划与耗时 |
+| 航线查询 | 已建 `idx_flight_schedule_route_date(origin_airport_id, destination_airport_id, flight_date)` | [ATL → MIA 查询实测](../sql-evidence/flight-s1-02.md#千万级航线查询)，后续比较缺失前导列与覆盖投影 |
 | 航线延误统计 | 日期分区裁剪，按实际过滤与聚合增加有限索引；从库聚合 | 基准全量聚合与裁剪、覆盖索引对比，确认结果行数及分母一致 |
 | 归因统计 | `flight_delay_cause(flight_id)` 主键；对事实先按日期/状态筛选再连接 | EXPLAIN 比较连接顺序和过滤后行数；一对零或一确保基数正确 |
-| 资金精算 | `fund_transaction(currency, occurred_at, business_type)`，按币种及时间聚合 | 与模拟资金流水手算对照；由 S1-05 最终确认 |
+| 资金精算 | 已建 `idx_fund_period(occurred_at, transaction_id)` | 按币种及时间聚合，对照模拟流水手算结果，再评估候选索引 `(currency, occurred_at, business_type)` |
 
 普通页码查询在 `(page - 1) * pageSize <= 10000` 范围内使用 OFFSET/LIMIT，超出提示改用游标分页。游标模式初版仅支持日期、ID 升序。服务端校验游标筛选条件及排序信息，在相同筛选条件下追加：
 

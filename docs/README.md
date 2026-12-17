@@ -1,16 +1,28 @@
-# 模块与接口开发约定
+# 项目文档与开发约定
 
 本项目采用按业务模块组织的单体后端与独立前端架构。各模块负责人同步维护本模块的数据库设计、接口定义、前端页面以及 MySQL 技术验证实验。
+
+## 按任务查阅
+
+| 任务 | 入口 |
+| --- | --- |
+| 首次运行与联调 | [启动前后端](../README.md#快速开始) · [连接远端 MySQL](database/environment.md) · [投保预览与写入范围](../scripts/policy/README.md) |
+| 核对跨模块依赖 | [全局 ER 图、字段和接口契约](design/common.md) · [建表脚本](../sql/schema/) |
+| 复核真实航班数据 | [BTS 数据来源与清洗](data/bts-source.md) · [逐月对账及执行计划](sql-evidence/flight-s1-02.md) |
+| 调试条款问答 | [资料来源](ai/rag-sources.md) · [理赔评测集](ai/rag-evaluation.md) · [投保与问答实测](sql-evidence/policy/README.md) |
+| 核对验收进度 | [第一阶段交付物](plans/01-data-and-design.md) · [实验记录索引](sql-evidence/README.md) · [复制与恢复方案](database/operations.md) |
+
+共享开发库已部署 15 张正式表。首次联调先核对目标库与 TLS 会话，空库初始化步骤仅用于新分配的隔离库。
 
 ## 1. 业务模块划分
 
 | 业务模块 | 后端包路径（`com.flightdelayinsurance.module.*`） | 前端目录 | 前端路由 |
 | --- | --- | --- | --- |
-| 航班运控 | `flight` | `src/features/flight` | `/flights` |
-| 保险投保 | `policy` | `src/features/policy` | `/policies` |
-| 自动理赔与申诉 | `claim` | `src/features/claim` | `/claims` |
-| 资金清算 | `finance` | `src/features/finance` | `/finance` |
-| 查询与精算分析 | `analytics` | `src/features/analytics` | `/analytics` |
+| [航班运控](design/flight.md) | `flight` | `src/features/flight` | `/flights` |
+| [保险投保](design/policy.md) | `policy` | `src/features/policy` | `/policies` |
+| [自动理赔与申诉](design/claim.md) | `claim` | `src/features/claim` | `/claims` |
+| [资金清算](design/finance.md) | `finance` | `src/features/finance` | `/finance` |
+| [查询与精算分析](design/analytics.md) | `analytics` | `src/features/analytics` | `/analytics` |
 
 此外，系统级基础能力统一置于公共模块中：
 
@@ -46,21 +58,6 @@
 | --- | --- | --- |
 | `GET` | `/api/health` | 检查后端应用运行状态，返回服务名称与 `UP` 状态 |
 
-各模块在进入编码前，须共同确认跨模块关联字段、业务状态枚举及接口请求/响应契约，并将定稿设计文档提交至 `docs/` 对应子目录。
+健康检查只反映应用进程状态。投保预览和隔离演示的可用接口见[投保设计](design/policy.md)。跨模块接口开发前按[公共契约](design/common.md)核对字段类型、分页方式、枚举和错误码。
 
-## 3. 文档目录约定
-
-```text
-docs/
-├── README.md          # 本文档：模块划分与接口开发约定
-├── plans/             # 阶段任务计划与认领记录
-├── sql-evidence/      # MySQL 性能调优、并发、主从与恢复实验记录
-├── design/            # 公共架构、ER 图与各业务模块详细设计（阶段一产出）
-├── data/              # BTS 数据源清单、字段映射与清洗说明（阶段一产出）
-├── database/          # 数据库环境、主从复制与运维规划（阶段一产出）
-└── ai/                # RAG 条款资料、评测集与 Agent 设计（阶段一产出）
-```
-
-## 4. 阶段任务计划
-
-查看当前阶段目标、任务认领表与验收流程：[阶段任务计划与认领流程](plans/README.md)。
+各模块负责人将设计写入 `design/`，把可复现的实验结果归档到 `sql-evidence/`，并在[阶段计划](plans/README.md)登记交付物和待验收项。
