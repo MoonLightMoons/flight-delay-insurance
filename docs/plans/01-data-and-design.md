@@ -13,8 +13,8 @@
 | `S1-01`  | 公共架构、航班查询与精算分析设计         | hjy    | `进行中` | —        |
 | `S1-02` | BTS 数据采集、航班数据及运控设计 | tyj | `待验收` | [数据来源](../data/bts-source.md)、[运控设计](../design/flight.md)、[验证记录](../sql-evidence/flight-s1-02.md) |
 | `S1-03`  | 保险产品与投保设计、RAG 条款资料         | hjw    | `进行中` | [投保设计](../design/policy.md) · [DDL](../../sql/schema/policy.sql) · [条款](../ai/rag-sources.md)        |
-| `S1-04`  | 自动理赔与申诉设计、RAG 理赔资料         | zcx    | `待认领` | —        |
-| `S1-05`  | 数据库环境、资金清算设计、数据库运维规划 | hgj    | `待认领` | —        |
+| `S1-04`  | 自动理赔与申诉设计、RAG 理赔资料         | zcx    | `进行中` | [理赔](../design/claim.md) · [DDL](../../sql/schema/claim.sql) · [评测集](../ai/rag-evaluation.md) |
+| `S1-05`  | 数据库环境、资金清算设计、数据库运维规划 | hgj    | `进行中` | [环境](../database/environment.md) · [清算](../design/finance.md) · [运维](../database/operations.md) · [联合验证](../sql-evidence/settlement.md) |
 
 > `S1-01` 由组长统筹，其余四项任务由组员结合专长与兴趣认领，五项任务并行推进。
 

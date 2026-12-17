@@ -111,7 +111,7 @@ BTS 原始 HHMM 属于当地钟表时刻。跨午夜、时区、夏令时和 `24
 
 ## 3. 全局 ER 图初稿
 
-图中关系表达业务基数；除分区事实表相关逻辑关系外，非分区表按第 2 节规划外键。以下 15 张候选表涵盖五大模块的核心业务数据，尚待各模块提交 DDL 后逐项复核。analytics 复用事实主表及聚合查询，不独立复制交易主数据。
+图中关系表达业务基数。15 张表的建表顺序见[数据库环境](../database/environment.md)。analytics 复用事实主表及聚合查询。
 
 ```mermaid
 erDiagram
@@ -126,6 +126,7 @@ erDiagram
     PASSENGER ||--o{ INSURANCE_POLICY : buys
     INSURANCE_PRODUCT ||--o{ INSURANCE_POLICY : version_snapshot
     INSURANCE_POLICY ||--o| INSURANCE_CLAIM : triggers
+    FLIGHT_OPERATION_LOG ||--o{ INSURANCE_CLAIM : supports
     INSURANCE_CLAIM ||--o{ CLAIM_APPEAL : appealed
     PASSENGER ||--o| PASSENGER_WALLET : owns
     INSURANCE_RESERVE ||--o{ INSURANCE_PRODUCT : funds
@@ -206,6 +207,7 @@ erDiagram
     INSURANCE_CLAIM {
         bigint claim_id PK
         bigint policy_id FK, UK
+        bigint event_id FK
         decimal payout_amount
         string status
     }
@@ -247,7 +249,7 @@ erDiagram
 
 共 15 张候选表（含 1 张航班全局标识表），符合至少 10 张核心业务表的数量要求。理赔、申诉通过保单追溯旅客和航班；资金流水的 `policy_id` 与赔付的 `claim_id` 均用于账务溯源，必须在事务内核验一致；准备金及钱包的币种与保单快照一致。流水展示双方账户、一笔精确金额、业务类型（PREMIUM 为钱包至准备金，PAYOUT 为准备金至钱包），按账户视角推导 IN/OUT；双边余额对账使用同一业务流水。
 
-建议 DDL 执行顺序：先创建航司、机场、飞机、旅客及准备金表；再创建航班标识、航班明细、归因、运控日志、保险产品和钱包；最后创建保单、理赔、申诉及资金流水，确保跨模块外键目标已存在。各模块脚本中注明依赖，S1-05 汇总后统一执行。
+按 flight.sql → reserve.sql → policy.sql → claim.sql → finance.sql 执行。理赔引用本次判责的运控日志，申诉以生成列限制同一案件同时只受理一次。赔付以 (claim_id, policy_id) 复合外键校验归属。
 
 ## 4. 模块依赖与事务边界
 
@@ -277,6 +279,7 @@ erDiagram
 | policy | GET/POST `/api/policies`、GET `/api/policies/{policyId}` | 投保下单、保单列表及详情 |
 | claim | GET `/api/claims`、GET `/api/claims/{claimId}`、POST `/api/claims/{claimId}/appeals` | 理赔查询及申诉提交 |
 | claim | GET `/api/appeals`、PATCH `/api/appeals/{appealId}` | 申诉列表及审核状态变更 |
+| claim | POST `/api/internal/claim-events`、PATCH `/api/claims/{claimId}` | 内部事件触发、审核员核验案件 |
 | finance | GET `/api/wallets/{walletId}`、GET `/api/reserves`、GET `/api/fund-transactions` | 钱包、准备金、资金流水 |
 | finance | GET `/api/finance/reconciliation` | 按日期、账户查看对账结果；结算写入由主库内部服务调用 |
 | analytics | GET `/api/analytics/on-time-rates`、GET `/api/analytics/route-delay-rates`、GET `/api/analytics/delay-causes`、GET `/api/analytics/severe-weather-routes` | 历史准点率、航线延误率、归因与严重天气排名 |
@@ -333,14 +336,14 @@ erDiagram
 
 ## 6. 启动对齐与第 2 天汇总清单
 
-第一天以本稿第 2–5 节作为协作议题。下面记录从阶段任务计划核查的依赖和拟定解决方式；待收到各负责人设计后，再按实际表字段、FK、唯一键、接口和枚举逐项确认。
+各模块已提供初稿，以下依赖按现有 DDL 和接口核对，跨模块联审及隔离库验证进度见[联合验证记录](../sql-evidence/settlement.md)。
 
 | 待核对设计/负责人 | 必须核对的内容 | 初版解决方式 | 当前状态 |
 | --- | --- | --- | --- |
 | `flight.md`、`flight.sql`（S1-02 / tyj） | 航班唯一粒度、`flight_id`、日期分区、机场/航司标识、BTS 清洗、状态与五类归因 | 全局标识表＋分区明细；统一到达延误与有效样本口径 | 待负责人确认自然键及 DDL |
-| `policy.md`、`policy.sql`（S1-03 / hjw） | 旅客/产品/保单 ID、重复投保唯一键、保单状态、条款与保费 | FK 引用航班标识；快照包含准备金归属及赔付规则；保费事务 | 待设计/联审 |
-| `claim.md`、`claim.sql`（S1-04 / zcx） | `claim_id`、保单关系、触发事件、申诉状态、幂等唯一键 | 每保单最多一理赔；通过保单追溯旅客与航班；结算后 PAID | 待设计/联审 |
-| `finance.md`、`finance.sql`（S1-05 / hgj） | 钱包/准备金/流水 ID、金额币种、业务唯一键、锁顺序、主从账户 | DECIMAL 精确核算；统一双边结算流水；主库事务与从库 Agent 账号 | 待设计/联审 |
+| `policy.md`、`policy.sql`（S1-03 / hjw） | 旅客/产品/保单 ID、重复投保唯一键、保单状态、条款与保费 | FK 引用航班标识；快照包含准备金归属及赔付规则；保费事务 | 初稿已编写，待联审 |
+| `claim.md`、`claim.sql`（S1-04 / zcx） | `claim_id`、保单关系、触发事件、申诉状态、幂等唯一键 | 每保单最多一理赔；通过保单追溯旅客与航班；结算后 PAID | 初稿已编写，待联审 |
+| `finance.md`、`finance.sql`（S1-05 / hgj） | 钱包/准备金/流水 ID、金额币种、业务唯一键、锁顺序、主从账户 | DECIMAL 精确核算；统一双边结算流水；主库事务与从库 Agent 账号 | 初稿已编写，待联审 |
 | `analytics.md`（S1-01 / hjy） | 与公共契约一致的过滤条件、状态、数据粒度、统计输出及查询工具 | 公共 ID 字符串、日期半开区间、15 分钟到达延误标准、授权从库聚合 | 初稿已编写 |
 
 第二天执行以下检查：
