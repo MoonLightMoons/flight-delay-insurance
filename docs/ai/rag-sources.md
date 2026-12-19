@@ -38,8 +38,8 @@ flowchart TD
 
 ### 2.1　分片与增量发布
 
-1. [资料清单](clauses.json)保存审核文本和产品参数。[发布程序](../../scripts/policy/rag/sync.mjs)按来源、产品版本、条号分开处理。短条款整条保留，长段优先在句末切分，单片上限为 320 个 UTF-16 代码单元。单个长句也按完整字符切开。当前 25 条资料生成 25 片。
-2. [检索模块](../../scripts/policy/rag/retrieval.mjs)用来源编号、版本、标题、链接、标签、分段序号、正文、模型与前缀配置计算 SHA-256，派生稳定的点 ID。预览只查差异，加 `--apply` 后仅为缺失或摘要不一致的片段生成向量，每批最多 16 条。向量和元数据由 Qdrant 持久化，问答进程只持读密钥。
+1. [资料清单](clauses.json)保存审核文本和产品参数。[发布程序](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyRagSync.java)以 `--policy.rag.command=sync` 运行，按来源、产品版本、条号分开处理。短条款整条保留，长段优先在句末切分，单片上限为 320 个 UTF-16 代码单元。单个长句也按完整字符切开。当前 25 条资料生成 25 片。
+2. [检索模块](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyRagQdrantSearch.java)用来源编号、版本、标题、链接、标签、分段序号、正文、模型与前缀配置计算 SHA-256，派生稳定的点 ID。预览只查差异，加 `--policy.rag.apply=true` 后仅为缺失或摘要不一致的片段生成向量，每批最多 16 条。向量和元数据由 Qdrant 持久化，问答进程只持读密钥。
 3. 集合同时存储余弦距离的 `semantic` 和使用 IDF 的 `bm25`。类型、产品、版本及向量配置建立关键词索引。查询限定当前审核清单的片段 ID 并复核摘要。撤下的片段不再被引用，集合保留旧点以便回查。签发过的合同换版时追加新版本，保留旧编号、旧参数和正文。先发布再启用新版清单。更换向量模型时使用新集合，核验后再切换。
 4. 同一进程读入审核文本用于校验和展示，检索时只请求候选 ID、摘要及得分。当前 ID 过滤列表随授权条款数增长。扩充到大文档库时需复测请求大小、检索时间和旧版本清理策略。
 
@@ -53,7 +53,7 @@ flowchart TD
 
 ### 2.3　模型和规则
 
-[回答模块](../../scripts/policy/rag/answer.mjs)将试算和解释分开处理。明确的到达分钟数或保障期内的实际到达事件进入试算。程序仅计算一次，根据同一结果构造 trial 和展示文字，随即返回。这个分支不请求对话模型，避免模型给出与结构化字段矛盾的结论。
+[回答模块](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyAnswerService.java)将试算和解释分开处理。明确的到达分钟数或保障期内的实际到达事件进入试算。程序仅计算一次，根据同一结果构造 trial 和展示文字，随即返回。这个分支不请求对话模型，避免模型给出与结构化字段矛盾的结论。
 
 一般条款解释通过 [Chat Completions 接口](https://platform.openai.com/docs/api-reference/chat/create)传入问题、选中的条款和必要的航班状态。模型输出含 answer、citations，direction 必须为 REFERENCE，amount 必须为空。服务端核对引用集合、金额、单位、时长、互斥和免责条件，允许同义改述。页面使用审核清单里的来源与原文。聊天服务关闭、超时或校验失败时，显示规则结果或审核原文。模型无权执行 SQL、签发保单或改变赔款。
 
@@ -67,7 +67,7 @@ flowchart TD
 |投保前|`{"productId":"2","flightId":"1024","question":"保费和截止时间是多少"}`|查询 insurance_product，可选关联航班与机场时区|
 |投保后|`{"policyId":"1","question":"这班能赔吗"}`|校验保单归属，取签发时的 termsSnapshot、保单状态和该单绑定的航班，禁止另传产品或航班|
 
-[后端控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)从 MySQL 取业务事实，只将审核所需字段交给[条款服务](../../scripts/policy/rag/serve.mjs)。保单号、旅客、钱包、资金池和数据库凭据均不加入模型提示。用户输入会交给所配置的服务，问题中应避免个人信息。到达事件时间须落在保障起止的左闭右开区间，已有保单同时核对状态与实际到达延误。取消、改降和关键记录缺失时展示相应条文和核验提示。理赔模块负责案件处理与申诉，试算不改变业务状态。
+[后端控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)从 MySQL 取业务事实，只将审核所需字段交给同一后端进程内的[条款问答服务](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyQuestionService.java)。保单号、旅客、钱包、资金池和数据库凭据均不加入模型提示。用户输入会交给所配置的服务，问题中应避免个人信息。到达事件时间须落在保障起止的左闭右开区间，已有保单同时核对状态与实际到达延误。取消、改降和关键记录缺失时展示相应条文和核验提示。理赔模块负责案件处理与申诉，试算不改变业务状态。
 
 成功响应 data 含 answer、mode 和 citations，有业务事实时附 context，有试算时附 trial，生成通过时附 model。引用含 id、title、version、article、body、kind、url、sha256 和 score。模拟条款的 url 指向清单内同名 id，公开资料链接原文。400 表示输入错误，404 表示无记录或无权读取，429 表示请求过多，503 表示服务不可用。
 

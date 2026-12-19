@@ -2,6 +2,7 @@ package com.flightdelayinsurance.module.policy.demo;
 
 import com.flightdelayinsurance.common.api.ApiResponse;
 import com.flightdelayinsurance.common.exception.BusinessException;
+import com.flightdelayinsurance.module.policy.rag.PolicyQuestionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,10 +22,12 @@ public class FlightPreviewController {
     private final JdbcTemplate db;
 
     private final ObjectMapper json;
+    private final PolicyQuestionService questions;
 
-    public FlightPreviewController(JdbcTemplate db, ObjectMapper json) {
+    public FlightPreviewController(JdbcTemplate db, ObjectMapper json, PolicyQuestionService questions) {
         this.db = db;
         this.json = json;
+        this.questions = questions;
     }
 
     private boolean questionsEnabled() {
@@ -53,6 +56,6 @@ public class FlightPreviewController {
         var data=json.createObjectNode().put("preview",true).put("question",q.question());
         data.putObject("context").put("source","PREVIEW").put("flightStatus","SCHEDULED")
                 .put("departureUtc",(String)flight.get("scheduledDepartureUtc"));
-        return PolicyQuestions.send(json,data);
+        return ApiResponse.success(questions.ask(data));
     }
 }

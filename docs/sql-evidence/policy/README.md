@@ -28,7 +28,7 @@
 |开启对话服务|2|16|13|4|35/35|
 |关闭对话服务|0|18|13|4|35/35|
 
-两组各有 8 道明确的到达延误试算题，回答与结构化字段逐题一致。本轮不再用模型生成任何一道试算题的结论。对话开启时采纳了保费和截止时间两道解释。对语义矛盾、双重否定和尾句反转，另用 [Node 单元测试](../../../scripts/policy/rag/hybrid.test.mjs)和 [Python 独立判定](../../../scripts/policy/test_answers.py)核验。
+两组各有 8 道明确的到达延误试算题，回答与结构化字段逐题一致。本轮不再用模型生成任何一道试算题的结论。对话开启时采纳了保费和截止时间两道解释。对语义矛盾、双重否定和尾句反转，另用当时的 Node 单元测试和 [Python 独立判定](../../../scripts/policy/test_answers.py)核验；该组检索与回答单元测试已迁移为 [Java 单元测试](../../../backend/src/test/java/com/flightdelayinsurance/module/policy/rag/PolicyRagTest.java)。
 
 ### 2　团队 MySQL 小样本投保
 
@@ -83,7 +83,7 @@ MySQL 8.4.13、TLSv1.3，核验服务端证书和主机名。建表前查到 7 �
 
 独立运行 Qdrant 1.20.4。向量服务使用 multilingual-e5-small，384 维，CPU 上执行量化 ONNX。审核清单包含 21 条课程条款和 4 条公开资料。首次发布写入 25 片，再次同步时 25 片未变，新增写入 0 片。分片测试另核对修改一条仅需更新一片，以及向量模型切换和版本隔离。
 
-[24 道检索题](../../../scripts/policy/rag/retrieval-cases.json)单独标注，其中 18 题需要一条证据，6 题各需两条。三组共用标准版 v1.0 与同样的预设材料范围。每组预热一次，逐题轮换三种方法的先后顺序，重复三轮。共 216 次计时。耗时含分词、适用时的向量生成、向量库请求、融合及去重。实验关闭生成和重排，未计入 MySQL 和页面耗时。[复现实验](../../../scripts/policy/rag/benchmark.mjs)
+[24 道检索题](../../../scripts/policy/rag/retrieval-cases.json)单独标注，其中 18 题需要一条证据，6 题各需两条。三组共用标准版 v1.0 与同样的预设材料范围。每组预热一次，逐题轮换三种方法的先后顺序，重复三轮。共 216 次计时。耗时含分词、适用时的向量生成、向量库请求、融合及去重。实验关闭生成和重排，未计入 MySQL 和页面耗时。[复现实验步骤](../../../scripts/policy/README.md)
 
 |检索方案|Top-1 命中率|平均 Recall@3|前三条找全率|MRR@3|P50（毫秒）|P95（毫秒）|
 |---|---:|---:|---:|---:|---:|---:|
@@ -117,7 +117,7 @@ BM25 首条命中率最高，耗时最短。混合检索比 BM25 的平均 Recal
 ### 4　构建与待联调项
 
 - 后端 Maven Wrapper 的 `test` 与 `clean verify` 均通过同一组 9 项测试，包括[本人保单、航班与保障区间](../../../backend/src/test/java/com/flightdelayinsurance/module/policy/demo/PolicyQuestionTest.java)。
-- 前端生产构建成功，[浏览器测试](../../../frontend/tests/policy.test.cjs)使用模拟接口，8 项通过。Python 单元测试 9 项通过。[检索与回答单元测试](../../../scripts/policy/rag/hybrid.test.mjs)14 项通过。
+- 前端生产构建成功，[浏览器测试](../../../frontend/tests/policy.test.cjs)使用模拟接口，8 项通过。Python 单元测试 9 项通过。检索与回答单元测试 14 项通过（现为 [Java 单元测试](../../../backend/src/test/java/com/flightdelayinsurance/module/policy/rag/PolicyRagTest.java)）。
 - 86966a6 版本只读访问团队 MySQL。本页首节已补充实际签发、资金对账和保单问答。待统一服务就绪后，需用团队 Qdrant、指定 Embedding 和云模型重跑全链路。回环接口的时延只代表本次实验环境。
 
 ## 2026-12-16　上一版 PR #2 修订记录（fd8f860）
