@@ -4,7 +4,7 @@
 
 ## 1　配置与构建
 
-在仓库根目录操作。需要 JDK 21 或兼容版本、Node 24、npm、Python 3.10+ 和支持 TLS 的 MySQL 8 命令行**客户端**。数据库使用团队远端 MySQL。脚本不安装或启动数据库服务，也不建库、创建用户或授予权限。
+在仓库根目录操作。需要 JDK 21 或兼容版本、Python 3.10+ 和支持 TLS 的 MySQL 8 命令行**客户端**，构建前端另需 Node.js 与 npm。数据库使用团队远端 MySQL。脚本不安装或启动数据库服务，也不建库、创建用户或授予权限。
 
 由数据库负责人私下提供连接参数。以下 PowerShell 示例的占位符需换成团队配置，密码从当前会话的安全输入读取。客户端使用可信 CA 文件，Java 使用 JDK 信任库。若组织使用私有 CA，需同时配置 JVM 信任库。
 
@@ -45,7 +45,7 @@ python scripts/policy/lab.py
 
 ## 3　接入条款知识库
 
-日常运行只需 Node 20.19+、团队 Qdrant 和 OpenAI 兼容的 Embedding 服务。聊天、Embedding、重排分别配置，密钥仅从当前进程环境读取。前端不会收到模型密钥或向量库密钥。保留原来的数据库配置即可。未配置条款服务时仍能查航班，隔离库仍可投保和查保单。
+条款问答已内置于后端 JAR，日常运行只需团队 Qdrant 和 OpenAI 兼容的 Embedding 服务。聊天、Embedding、重排分别配置，密钥仅从当前进程环境读取。前端不会收到模型密钥或向量库密钥。保留原来的数据库配置即可。未配置条款服务时仍能查航班，隔离库仍可投保和查保单。
 
 ### 3.1　服务端配置
 
@@ -74,15 +74,17 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 
 由知识库维护者在独立终端执行。使用 Qdrant 1.20.4 实测，集合使用命名向量 `semantic` 和稀疏向量 `bm25`，开启 IDF。管理员为本模块分配独立集合和写入密钥。脚本只向目标集合新增或更新片段，不清空旧集合。默认模式仅报告差异。
 
+以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。`sync` 只输出统计 JSON，不监听 Web 端口。
+
 ```powershell
-node scripts/policy/rag/sync.mjs
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync
 $env:POLICY_QDRANT_WRITE_KEY = Read-PolicySecret '本集合发布密钥'
 try {
-    node scripts/policy/rag/sync.mjs --apply
+    java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync --policy.rag.apply=true
 } finally {
     Remove-Item Env:POLICY_QDRANT_WRITE_KEY
 }
-node scripts/policy/rag/sync.mjs
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync
 ```
 
 首次发布 25 个片段，重复执行时 `pending=0`、`written=0`。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。换版时追加新编号及版本。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
@@ -94,7 +96,9 @@ node scripts/policy/rag/sync.mjs
 ```powershell
 # 单元测试，无需数据库、模型或向量库
 python -m unittest discover -s scripts/policy -p "test_*.py"
-node --test scripts/policy/rag/hybrid.test.mjs
+Push-Location backend
+.\mvnw.cmd -Dtest=PolicyRagTest test
+Pop-Location
 Push-Location frontend
 npm.cmd install --no-save --ignore-scripts playwright-core@1.66.0
 node --test tests/policy.test.cjs
@@ -102,10 +106,10 @@ Pop-Location
 
 # 先完成资料发布。以下两条命令会请求向量服务，启用对话时也会请求模型
 python scripts/policy/rag_verify.py --output rag-check.json
-node scripts/policy/rag/benchmark.mjs retrieval-results.json
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=benchmark --policy.rag.output=retrieval-results.json
 ```
 
-前端测试需先构建页面。默认使用 Edge，也可通过 `CHROME_PATH` 指定浏览器。问答回归独占本机 18084 端口，运行前结束当前预览进程。对比实验每种方法各预热 1 次，24 个问题轮换顺序执行 3 轮，共 216 次检索，关闭重排和生成。模型计费按所配置的服务执行。
+前端测试需先构建页面。默认使用 Edge，也可通过 `CHROME_PATH` 指定浏览器。问答回归与对比实验都会用同一 JAR 在独立的 18084 进程内启动兼容 `/ask` 接口，运行前结束当前预览进程。对比实验每种方法各预热 1 次，24 个问题轮换顺序执行 3 轮，共 216 次检索，关闭重排和生成。模型计费按所配置的服务执行。
 
 如需复现 CPU 组，在实验环境配置 Python、numpy、onnxruntime、tokenizers，并将 `E5_BENCH_DIR` 指向包含 `tokenizer.json` 和 `model_qint8_avx512_vnni.onnx` 的 multilingual-e5-small 模型目录。单独运行 `python scripts/policy/rag/e5_bench.py`。此适配器仅用于实验，监听本机 18086。设置如下变量后，在独立的本机 Qdrant 测试集合中按 3.2 发布。回环接口允许 HTTP。使用无认证的本地服务时清除对应的云端密钥，避免混用。
 

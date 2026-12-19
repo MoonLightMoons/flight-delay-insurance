@@ -121,14 +121,17 @@ public interface PolicyMapper {
         """)
     List<Map<String,Object>> history(Map<String,Object> args);
 
-    @Select("""
+    String DETAIL_FIELDS = """
         SELECT CAST(policy_id AS CHAR) policyId,CAST(passenger_id AS CHAR) passengerId,
           CAST(flight_id AS CHAR) flightId,CAST(product_id AS CHAR) productId,CAST(reserve_id AS CHAR) reserveId,
           CAST(premium_amount AS CHAR) premiumAmount,currency,status,CAST(terms_snapshot AS CHAR) termsSnapshot,
           DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') createdAt,
           DATE_FORMAT(effective_at,'%Y-%m-%dT%H:%i:%s.%fZ') effectiveAt,
           DATE_FORMAT(expires_at,'%Y-%m-%dT%H:%i:%s.%fZ') expiresAt
-        FROM insurance_policy WHERE policy_id=#{pid} AND passenger_id=#{uid}
-        """)
+        FROM insurance_policy WHERE policy_id=#{pid}
+        """;
+    @Select(DETAIL_FIELDS+" AND passenger_id=#{uid}")
     Map<String,Object> detail(long uid,long pid);
+    @Select(DETAIL_FIELDS)
+    Map<String,Object> detailForAdmin(long pid);
 }

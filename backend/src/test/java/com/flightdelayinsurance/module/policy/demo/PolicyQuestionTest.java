@@ -16,7 +16,7 @@ class PolicyQuestionTest {
     private final ObjectMapper json = new ObjectMapper();
     private final PolicyMapper mapper = mock(PolicyMapper.class);
     private final PolicyService service = mock(PolicyService.class);
-    private final PolicyController controller = new PolicyController(mapper,service,null,json);
+    private final PolicyController controller = new PolicyController(mapper,service,null,json,null);
 
     @Test void ownedPolicyUsesOriginalTermsAndBoundFlightOnly() {
         when(service.detail(1L,12L)).thenReturn(Map.of("flightId","56","passengerId","1",

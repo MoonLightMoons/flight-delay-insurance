@@ -36,6 +36,7 @@ public class ReplicaReader {
         cfg.addDataSourceProperty("socketTimeout",6000);
         pool=new HikariDataSource(cfg);
     }
+    public boolean configured() { return pool!=null; }
     @PreDestroy public void shutdown() { if (pool!=null) pool.close(); }
     private BusinessException unavailable() {
         return new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"分析从库未就绪或复制水位滞后，请稍后重试");

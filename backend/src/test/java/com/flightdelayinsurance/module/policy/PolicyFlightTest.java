@@ -21,7 +21,7 @@ class PolicyFlightTest {
     private List<?> options(List<Map<String,Object>> records) {
         JdbcTemplate db=mock(JdbcTemplate.class);
         when(db.queryForList(anyString())).thenReturn(records);
-        var endpoint=new PolicyController(null,null,db,null);
+        var endpoint=new PolicyController(null,null,db,null,null);
         var result=(Map<?,?>) endpoint.demo().data();
         return (List<?>) result.get("flights");
     }

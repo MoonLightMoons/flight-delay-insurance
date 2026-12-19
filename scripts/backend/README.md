@@ -8,7 +8,7 @@
 
 1. 在已核对的空测试库执行 [backend-isolated.sql](../../sql/seed/backend-isolated.sql)。脚本创建隔离标记，写入 2 位旅客、钱包、准备金和 2 款测试产品，另附 8 条统计用人工样本。这些样本模拟 BTS 语义，不能并入真实数据集。第二款产品专门用于测试准备金不足。
 2. 为本机进程设置 `TEST_TRAVELLER`、`TEST_ANOTHER`、`TEST_OPS`、`TEST_INSURER`，分别是两个旅客、运控和保险管理员的独立口令。建议使用安全输入或临时随机值。运行 `python scripts/backend/create_accounts.py` 生成带独立盐的账号 INSERT，由测试库管理员在同一隔离库执行。不要将口令、摘要或账户文件提交仓库。
-3. 配置主库及只读副本，`BACKEND_TEST_DB` 填入实际隔离库名。服务还会核对 `SELECT DATABASE()` 和 `backend_isolated_marker`。配置 `BACKEND_HEARTBEAT=true`、`BACKEND_COMPENSATE=false`，启动业务服务，等待复制追平。读取接口验证期间关闭自动补偿，避免其他进程抢先处理故障用例。
+3. 配置主库及只读副本，`BACKEND_TEST_DB` 填入实际隔离库名。服务还会核对 `SELECT DATABASE()` 和 `backend_isolated_marker`。默认 `BACKEND_HEARTBEAT=auto` 在分析连接配置齐全时启动心跳，保持 `BACKEND_COMPENSATE=false`，启动业务服务并等待复制追平。读取接口验证期间关闭自动补偿，避免其他进程抢先处理故障用例。
 4. 在本机启动 `python scripts/backend/start.py --build`。另一个终端设置相同的四个测试口令和 `BUSINESS_TEST_BASE=http://127.0.0.1:8080/api`、`BUSINESS_TEST_CONFIRM=isolated-backend`。执行下列命令。每次使用新班次和请求号，保留结果作为对账记录。多次重复时先查测试准备金余额。
 
 ```sh

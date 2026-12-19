@@ -10,6 +10,10 @@ spring:
     deserialization:
       fail-on-unknown-properties: true
       fail-on-null-for-primitives: true
+  task:
+    scheduling:
+      pool:
+        size: 2
 server:
   address: ${BACKEND_ADDRESS:127.0.0.1}
   error:
@@ -21,5 +25,5 @@ analytics:
   password: ${ANALYTICS_DB_PASSWORD:}
 backend:
   compensate: ${BACKEND_COMPENSATE:false}
-  heartbeat: ${BACKEND_HEARTBEAT:false}
+  heartbeat: ${BACKEND_HEARTBEAT:auto}
   test-database: ${BACKEND_TEST_DB:}

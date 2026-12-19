@@ -38,7 +38,12 @@ public class PolicyService {
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
     public Map<String,Object> detail(long uid,long pid) {
-        var result=dao.detail(uid,pid);
+        return decodeSnapshot(dao.detail(uid,pid));
+    }
+    public Map<String,Object> detailForAdmin(long pid) {
+        return decodeSnapshot(dao.detailForAdmin(pid));
+    }
+    private Map<String,Object> decodeSnapshot(Map<String,Object> result) {
         if (result==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无此保单");
         try { result.put("termsSnapshot",json.readTree(result.get("termsSnapshot").toString())); }
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.flightdelayinsurance.common.Page;
 import com.flightdelayinsurance.common.api.ApiResponse;
 import com.flightdelayinsurance.module.policy.service.PolicyInquiry;
+import com.flightdelayinsurance.module.policy.rag.PolicyQuestionService;
 import com.flightdelayinsurance.module.policy.mapper.PolicyMapper;
 import com.flightdelayinsurance.module.policy.service.PolicyService;
 import com.flightdelayinsurance.module.system.Actor;
@@ -27,8 +28,9 @@ public class BusinessPolicies {
     private final PolicyService policies;
     private final JdbcTemplate db;
     private final ObjectMapper json;
-    public BusinessPolicies(PolicyMapper mapper,PolicyService policies,JdbcTemplate db,ObjectMapper json) {
-        this.mapper=mapper; this.policies=policies; this.db=db; this.json=json;
+    private final PolicyQuestionService questions;
+    public BusinessPolicies(PolicyMapper mapper,PolicyService policies,JdbcTemplate db,ObjectMapper json,PolicyQuestionService questions) {
+        this.mapper=mapper; this.policies=policies; this.db=db; this.json=json; this.questions=questions;
     }
     @GetMapping("/insurance-products")
     public ApiResponse<?> products(@RequestAttribute Actor actor,Page page,@RequestParam(required=false) String status) {
@@ -69,9 +71,7 @@ public class BusinessPolicies {
     public ApiResponse<?> detail(@RequestAttribute Actor actor,@PathVariable String policyId) {
         actor.allow(PASSENGER,ADMIN);
         long pid=id(policyId);
-        long uid=actor.admin()?db.queryForObject("SELECT COALESCE(MAX(passenger_id),0) FROM insurance_policy WHERE policy_id=?",
-                Long.class,pid):actor.passenger();
-        return ApiResponse.success(policies.detail(uid,pid));
+        return ApiResponse.success(actor.admin()?policies.detailForAdmin(pid):policies.detail(actor.passenger(),pid));
     }
     @GetMapping("/policies")
     public ApiResponse<?> list(@RequestAttribute Actor actor,Page page,@RequestParam(required=false) String status,
@@ -89,6 +89,6 @@ public class BusinessPolicies {
     }
     @PostMapping("/policy-questions")
     public ApiResponse<?> ask(@RequestAttribute Actor actor,@RequestBody PolicyInput.Question q) {
-        return PolicyInquiry.send(json,PolicyInquiry.buildQuestion(json,mapper,policies,actor.passenger(),q));
+        return ApiResponse.success(questions.ask(PolicyInquiry.buildQuestion(json,mapper,policies,actor.passenger(),q)));
     }
 }

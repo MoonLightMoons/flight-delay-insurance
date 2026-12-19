@@ -3,6 +3,7 @@ package com.flightdelayinsurance.module.policy.demo;
 import com.flightdelayinsurance.common.api.ApiResponse;
 import com.flightdelayinsurance.common.exception.BusinessException;
 import com.flightdelayinsurance.module.policy.mapper.PolicyMapper;
+import com.flightdelayinsurance.module.policy.rag.PolicyQuestionService;
 import com.flightdelayinsurance.module.policy.service.PolicyService;
 import com.fasterxml.jackson.databind.*;
 import jakarta.validation.Valid;
@@ -30,9 +31,11 @@ public class PolicyController {
     private final PolicyService service;
     private final JdbcTemplate db;
     private final ObjectMapper json;
+    private final PolicyQuestionService questions;
 
-    public PolicyController(PolicyMapper dao,PolicyService service,JdbcTemplate db,ObjectMapper json) {
-        this.dao=dao; this.service=service; this.db=db; this.json=json;
+    public PolicyController(PolicyMapper dao,PolicyService service,JdbcTemplate db,ObjectMapper json,
+                            PolicyQuestionService questions) {
+        this.dao=dao; this.service=service; this.db=db; this.json=json; this.questions=questions;
     }
     // 仅限回环演示，正式接入时由 S1-01 认证主体提供，绝不从请求体接收 passengerId。
     private long uid() { return 1L; }
@@ -114,7 +117,7 @@ public class PolicyController {
 
     @PostMapping("/api/policy-questions") @ResponseBody
     public ApiResponse<?> ask(@RequestBody Question q) {
-        return PolicyQuestions.send(json,questionData(q));
+        return ApiResponse.success(questions.ask(questionData(q)));
     }
 
     ObjectNode questionData(Question q) {

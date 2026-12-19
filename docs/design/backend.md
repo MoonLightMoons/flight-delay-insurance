@@ -10,7 +10,7 @@
 2. 选定测试库，运行 [backend.sql](../../sql/schema/backend.sql)。新增登录账号、会话、模拟班次 UTC 计划、理赔任务和对账快照。可先在隔离库测试[到期索引](../../sql/optimization/backend-expiry.sql)，保单量大时启用后台任务前检查执行计划。
 3. 在主库部署 [analytics.sql](../../sql/schema/analytics.sql)，复制到从库。分析账号只授予四个 `v_analytics_*` 视图的 SELECT。业务账号在主库按职责授权，资金流水表仅 SELECT、INSERT，主库心跳需要 UPDATE。运控、理赔和资金的强一致查询都走主库。
 4. 将根目录 [.env.example](../../.env.example) 复制成私有 `.env`。配置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。远端 JDBC 使用团队域名、`sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`。从库另配 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD`，校验相同。凭据只保存在本机。默认监听回环地址。
-5. 负责写入水位的单个后端实例设置 `BACKEND_HEARTBEAT=true`，每 15 秒刷新一次。经确认可在待处理队列上自动清算时开启 `BACKEND_COMPENSATE=true`，每 30 秒扫描未完成事件、已核准待打款案件和到期保单。两项默认关闭。正常运控请求在提交后就会同步处理首批 100 张保单，余量由后台或手动重放完成。
+5. 部署分析 SQL 后，`BACKEND_HEARTBEAT=auto` 为默认配置。在配置了分析连接的实例上，每 15 秒刷新主库水位，并通过复制将时间戳传至从库。只负责心跳写入的实例可以显式设为 `true`；多实例部署的其他实例设为 `false`。水位超过 60 秒或从库不可用时拒绝统计，恢复后下次读取即可继续。经确认可在待处理队列上自动清算时开启 `BACKEND_COMPENSATE=true`，默认关闭，每 30 秒扫描未完成事件、已核准待打款案件和到期保单。心跳和补偿使用双线程调度；正常运控请求在提交后同步处理首批 100 张保单，余量由后台或手动重放完成。
 6. Windows 安装 JDK 21 及 Python 3 后双击根目录[启动后端](../../启动后端.cmd)。也可以在仓库根目录执行 `python scripts/backend/start.py --build`。已构建时可去掉 `--build`。进程检查为 `GET /api/health`，登录、钱包和统计查询分别验证认证、主库及从库。前端用 `API_PROXY_TARGET` 指向服务地址。
 
 ### Nginx 接入
@@ -65,7 +65,7 @@ python scripts/backend/start.py --gateway
 {"code":0,"message":"OK","data":{"policyId":"20","status":"ACTIVE","premiumAmount":"20.00","currency":"CNY"}}
 ```
 
-在 `GET /api/policies?status=ACTIVE` 查看列表，`GET /api/policies/{policyId}` 核对 `termsSnapshot`。同一旅客同一航班换请求号再次购买返回 409。用 `POST /api/policy-questions` 提交 `{"policyId":"20","question":"晚到两小时能赔多少？"}`。后端核对本人保单，提供签发版本及航班事实。业务进程调用本机 `http://127.0.0.1:18084/ask`，按[问答指南](../../scripts/policy/README.md)启动独立问答服务。若采用 Java 版问答，单独在回环地址的 18084 端口启用兼容接口 `--policy.rag.ask-api=true`，业务进程保持该开关关闭。服务离线时返回 503，保单查询与清算独立运行。
+在 `GET /api/policies?status=ACTIVE` 查看列表，`GET /api/policies/{policyId}` 核对 `termsSnapshot`。旅客详情按保单号和本人旅客号查询，保险管理员详情按唯一保单号直接查询。同一旅客同一航班换请求号再次购买返回 409。用 `POST /api/policy-questions` 提交 `{"policyId":"20","question":"晚到两小时能赔多少？"}`。正式业务后端核对本人保单，提供签发版本及航班事实，再调用同一 Java 进程内的 `PolicyQuestionService`。按[问答指南](../../scripts/policy/README.md)在业务进程配置 Qdrant、Embedding 和可选模型环境变量。问答兼容接口仅供单独验收工具使用，业务接口不依赖 18084 端口。检索服务未配置或不可用时返回 503，保单查询与清算独立运行。
 
 ### 3.3 运控事件触发按单理赔
 
