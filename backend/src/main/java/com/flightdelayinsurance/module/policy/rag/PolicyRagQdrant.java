@@ -21,7 +21,8 @@ final class PolicyRagQdrant {
         if (write && !PolicyRagUtil.has(key)) {
             String host = URI.create(cfg.q()).getHost();
             host = host == null ? "" : host.toLowerCase(Locale.ROOT);
-            if (!LOOPBACK.contains(host)) throw new PolicyRagException("远程发布须单独配置写入密钥");
+            if (!LOOPBACK.contains(host))
+                throw new PolicyRagException("创建集合或写入远程 Qdrant 需要单独配置 POLICY_QDRANT_WRITE_KEY，只读密钥不能代替");
         }
         Map<String, String> headers = new LinkedHashMap<>();
         if (PolicyRagUtil.has(key)) headers.put("api-key", key);

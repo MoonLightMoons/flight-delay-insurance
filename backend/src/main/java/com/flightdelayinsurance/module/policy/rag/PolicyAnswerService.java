@@ -135,7 +135,8 @@ public class PolicyAnswerService {
                 if (entry == null || !hit.entry().body().equals(entry.body())
                         || !hit.entry().version().equals(entry.version()))
                     continue;
-                if (hit.similarity() != null && hit.similarity() < 0.78 && !truthy(hit.lexical())) continue;
+                if (hit.similarity() != null && hit.similarity() < cfg.minSimilarity() && !truthy(hit.lexical()))
+                    continue;
                 safe.add(new PolicyRagRow(entry, hit.score(), hit.similarity(), hit.lexical()));
             }
             return safe;
@@ -144,8 +145,8 @@ public class PolicyAnswerService {
         List<PolicyRagRow> rows = retrieveScope.apply(mentionsContext && topical ? subject : q, scope);
         if (rows.isEmpty()) return noEvidence();
         boolean grounded = one || topical || (factual && payoutQuestion);
-        if (!grounded && rows.stream().noneMatch(e -> e.similarity() != null && e.similarity() >= 0.90
-                && e.lexical() != null && e.lexical() > 0))
+        if (!grounded && rows.stream().noneMatch(e -> e.similarity() != null
+                && e.similarity() >= cfg.strongSimilarity() && e.lexical() != null && e.lexical() > 0))
             return noEvidence();
 
         ObjectNode trial = null;

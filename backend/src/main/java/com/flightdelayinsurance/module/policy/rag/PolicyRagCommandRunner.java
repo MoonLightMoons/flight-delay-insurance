@@ -1,6 +1,7 @@
 package com.flightdelayinsurance.module.policy.rag;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
@@ -15,8 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 命令行任务（sync 与 benchmark），通过
- * --policy.rag.command=sync|benchmark 触发，非 Web 方式启动时执行完即退出。
+ * 命令行任务（init、status、sync、verify 与 benchmark），通过
+ * --policy.rag.command=... 触发，非 Web 方式启动时执行完即退出。
  */
 @Component
 @ConditionalOnProperty(name = "policy.rag.command")
@@ -43,13 +44,114 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
         PolicyRagSettings cfg = PolicyRagSettings.from(environment::getProperty);
         PolicyClauseCatalog catalog = PolicyClauseCatalog.defaultCatalog();
         switch (command) {
+            case "init" -> {
+                requireConfigured(cfg, "初始化集合");
+                System.out.println(PolicyRagUtil.json(init(cfg)));
+            }
+            case "status" -> System.out.println(PolicyRagUtil.json(PolicyRagCollection.status(cfg, catalog)));
+            case "verify" -> {
+                requireConfigured(cfg, "检索自检");
+                ObjectNode report = verify(cfg, catalog);
+                System.out.println(PolicyRagUtil.json(report));
+                if (!report.path("ok").asBoolean()) throw new IllegalStateException("检索自检未通过，请核对集合、维度与发布结果");
+            }
             case "sync" -> {
+                requireConfigured(cfg, "条款发布");
                 Map<String, Object> stats = PolicyRagSync.sync(cfg, apply, catalog.entries());
                 System.out.println(PolicyRagUtil.json(stats));
             }
-            case "benchmark" -> runBenchmark(cfg, catalog);
-            default -> throw new IllegalArgumentException("仅支持 sync 或 benchmark");
+            case "benchmark" -> {
+                requireConfigured(cfg, "检索评测");
+                runBenchmark(cfg, catalog);
+            }
+            default -> throw new IllegalArgumentException("仅支持 init、status、sync、verify 或 benchmark");
         }
+    }
+
+    /** 缺配置时直接列出键名，避免只抛出“未配置向量数据库”这类无法动作的错误。 */
+    private static void requireConfigured(PolicyRagSettings cfg, String action) {
+        if (cfg.configured()) return;
+        throw new PolicyRagException(action + "需要以下配置：" + String.join("、", cfg.missing()));
+    }
+
+    private static Double round(Double value) {
+        return value == null ? null : Math.round(value * 1000) / 1000.0;
+    }
+
+    private ObjectNode init(PolicyRagSettings cfg) {
+        PolicyRagCollection.Info info = PolicyRagCollection.ensure(cfg);
+        ObjectNode out = PolicyRagUtil.JSON.createObjectNode();
+        out.put("collection", cfg.collection());
+        out.put("exists", info.exists());
+        out.put("vectorSize", info.size());
+        out.put("distance", info.distance());
+        out.put("pointsCount", info.points());
+        out.put("collectionStatus", info.status());
+        ArrayNode indexes = out.putArray("payloadIndexes");
+        info.indexes().stream().sorted().forEach(indexes::add);
+        out.put("embeddingModel", cfg.embedding() == null ? null : cfg.embedding().model());
+        out.put("message", "集合已就绪，可执行 --policy.rag.command=sync --policy.rag.apply=true 发布审核条款");
+        return out;
+    }
+
+    private ObjectNode verify(PolicyRagSettings cfg, PolicyClauseCatalog catalog) {
+        PolicyClauseCatalog.ReviewProduct product = catalog.review().stream()
+                .filter(item -> "STD".equals(item.productCode())).findFirst()
+                .orElseThrow(() -> new PolicyRagException("条款清单缺少标准版"));
+        PolicyRagQdrantSearch search = new PolicyRagQdrantSearch(catalog);
+        PolicyRagCollection.Info info = PolicyRagCollection.inspect(cfg);
+
+        ObjectNode report = PolicyRagUtil.JSON.createObjectNode();
+        report.put("collection", cfg.collection());
+        report.put("exists", info.exists());
+        report.put("vectorSize", info.size());
+        report.put("pointsCount", info.points());
+        boolean ok = info.exists() && info.size() != null;
+        if (info.exists() && info.size() != null) {
+            int dimension = PolicyRagCollection.probeDimension(cfg);
+            report.put("embeddingDimension", dimension);
+            report.put("dimensionMatches", dimension == info.size());
+            ok &= dimension == info.size();
+        }
+        ArrayNode cases = report.putArray("cases");
+        String[][] smoke = {
+                {"到达延误多少分钟可以赔付", "sim"},
+                {"取消和延误能叠加吗", "sim"},
+                {"最晚什么时候能投保", "sim"},
+                {"中国规定和标准版延误门槛有何不同", "mixed"}
+        };
+        for (String[] item : smoke) {
+            ObjectNode row = cases.addObject();
+            row.put("question", item[0]);
+            row.put("scope", item[1]);
+            long start = System.nanoTime();
+            try {
+                List<PolicyRagRow> hits = search.search(item[0], product, item[1], cfg, "hybrid", 3);
+                row.put("ms", (System.nanoTime() - start) / 1_000_000);
+                row.put("hits", hits.size());
+                ArrayNode ids = row.putArray("ids");
+                hits.forEach(hit -> ids.add(hit.entry().id()));
+                ArrayNode kinds = row.putArray("kinds");
+                hits.forEach(hit -> kinds.add(hit.entry().kind()));
+                ArrayNode similarity = row.putArray("similarity");
+                hits.forEach(hit -> similarity.add(round(hit.similarity())));
+                ArrayNode lexical = row.putArray("lexical");
+                hits.forEach(hit -> lexical.add(round(hit.lexical())));
+                boolean pass = !hits.isEmpty();
+                if ("mixed".equals(item[1]))
+                    pass = hits.stream().anyMatch(hit -> "PUBLIC".equals(hit.entry().kind()))
+                            && hits.stream().anyMatch(hit -> "SIM".equals(hit.entry().kind()));
+                row.put("pass", pass);
+                ok &= pass;
+            } catch (RuntimeException e) {
+                row.put("ms", (System.nanoTime() - start) / 1_000_000);
+                row.put("pass", false);
+                row.put("error", e.getMessage());
+                ok = false;
+            }
+        }
+        report.put("ok", ok);
+        return report;
     }
 
     private void runBenchmark(PolicyRagSettings cfg, PolicyClauseCatalog catalog) throws Exception {

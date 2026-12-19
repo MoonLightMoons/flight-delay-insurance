@@ -75,21 +75,7 @@ public final class PolicyRagSync {
             for (PolicyPieces.Piece piece : batch)
                 texts.add(piece.entry().title() + " " + piece.entry().article() + " " + piece.text());
             List<List<Double>> dense = PolicyRagHttp.embed(texts, cfg, false);
-            if (size == null) {
-                size = dense.get(0).size();
-                ObjectNode create = PolicyRagUtil.JSON.createObjectNode();
-                ObjectNode semantic = create.putObject("vectors").putObject("semantic");
-                semantic.put("size", size);
-                semantic.put("distance", "Cosine");
-                create.putObject("sparse_vectors").putObject("bm25").put("modifier", "idf");
-                PolicyRagQdrant.call(cfg, apply, "", create, "PUT");
-                for (String field : List.of("kind", "productCode", "version", "profile")) {
-                    ObjectNode index = PolicyRagUtil.JSON.createObjectNode();
-                    index.put("field_name", field);
-                    index.put("field_schema", "keyword");
-                    PolicyRagQdrant.call(cfg, apply, "/index?wait=true", index, "PUT");
-                }
-            }
+            if (size == null) size = PolicyRagCollection.create(cfg, dense.get(0).size());
             if (size != dense.get(0).size())
                 throw new PolicyRagException("模型维度与集合不符，请更换新集合");
             ArrayNode points = PolicyRagUtil.JSON.createArrayNode();
