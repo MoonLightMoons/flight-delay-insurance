@@ -23,6 +23,8 @@ const busy=ref(false), asking=ref(false), problem=ref(''), receipt=ref(''), inpu
 const reply=ref<Reply>(), activeTab=ref(isBusiness.value&&isAdmin.value?'产品管理':'投保'),sampleId=ref(1), pending=ref('')
 const tabs=computed(()=>isBusiness.value?(isAdmin.value?['产品管理','我的保单','历史试算']:['投保','我的保单','历史试算']):['投保','我的保单','历史试算','产品管理'])
 const requestedFlight=useRoute().query.flightId
+const selectionWarning=ref('')
+let routeRequestHandled=false
 const risk=ref<Rate>(),riskError=ref('')
 const flight=computed(()=>flights.value.find(f=>f.flightId===flightId.value))
 const offer=computed(()=>products.value.find(x=>x.productId===productId.value))
@@ -41,6 +43,19 @@ const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','取�
 let turn=0
 watch([activeTab,flightId,productId,detail],()=>{reply.value=undefined; turn++})
 watch([flightId,productId,activeTab],()=>{problem.value='';receipt.value='';pending.value=''})
+watch(flightId,id=>{if(id)selectionWarning.value=''})
+function chooseFlight(){
+  if(flights.value.some(f=>f.flightId===flightId.value))return
+  // 航班详情页指定的航班失效时，必须让旅客重新确认行程。
+  if(typeof requestedFlight==='string'){
+    const match=!routeRequestHandled?flights.value.find(f=>f.flightId===requestedFlight):undefined
+    routeRequestHandled=true
+    flightId.value=match?.flightId||''
+    if(!match)selectionWarning.value='原指定航班当前不可投保，请重新选择要购买的航班。'
+    return
+  }
+  flightId.value=flights.value[0]?.flightId||''
+}
 let riskTurn=0
 watch(flightId,async id=>{
   const turn=++riskTurn;risk.value=undefined;riskError.value=''
@@ -67,7 +82,7 @@ async function refresh(){
         return [{flightId:f.flightId,flightNo:f.carrierCode+f.flightNumber,origin:f.originCode,destination:f.destinationCode,originName:f.originCode,destinationName:f.destinationCode,
           departure:f.flightDate+' '+localClock(departure,f.originTimeZone),arrival:localClock(f.scheduledArrivalAt,f.destinationTimeZone).replace(':',''),scheduledDepartureUtc:departure,originTimeZone:f.originTimeZone||''}]
       })
-      if(!flights.value.some(f=>f.flightId===flightId.value))flightId.value=flights.value.find(f=>f.flightId===requestedFlight)?.flightId??flights.value[0]?.flightId??''
+      chooseFlight()
       account.value=wallet?{name:'旅客 #'+actor.value?.passengerId,balance:wallet.balanceAmount}:undefined
     }
     if(!offer.value)productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId??''
@@ -82,7 +97,7 @@ async function refresh(){
   previewQa.value=preview.value&&!!demo.questionsEnabled
   account.value=demo.account; flights.value=demo.flights; products.value=offers.items; rows.value=list.items
   // 保单可能属于已经结束的行程。每次刷新都以当前可选航班为准。
-  if(!demo.flights.some(f=>f.flightId===flightId.value)) flightId.value=demo.flights.find(f=>f.flightId===requestedFlight)?.flightId??demo.flights[0]?.flightId??''
+  chooseFlight()
   if(!offer.value) productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId??''
   ready.value=true
 }
@@ -183,6 +198,10 @@ async function ask(){
             <button v-if="existing" @click="openPolicy(existing)">查看保单 →</button>
           </div>
           </template>
+        </template>
+        <template v-else-if="activeTab==='投保'&&flights.length">
+          <div class="ticket"><label>重新选择行程<select aria-label="航班" v-model="flightId"><option value="" disabled>请选择要投保的航班</option><option v-for="f in flights" :key="f.flightId" :value="f.flightId">{{ f.flightNo }}　{{ f.departure.slice(0,10) }}　{{ f.origin }} → {{ f.destination }}</option></select></label></div>
+          <p class="callout tone-yellow" role="status">{{ selectionWarning||'请选择航班后再进行投保。' }}</p>
         </template>
         <template v-else-if="activeTab==='我的保单'">
           <h2>{{ isBusiness&&isAdmin?'全部保单':'我的保单' }} · {{ isBusiness?policyTotal:rows.length }} 份</h2>

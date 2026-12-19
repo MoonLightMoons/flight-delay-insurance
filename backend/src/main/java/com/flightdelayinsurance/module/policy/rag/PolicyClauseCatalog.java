@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -94,7 +95,8 @@ public final class PolicyClauseCatalog {
             synchronized (PolicyClauseCatalog.class) {
                 instance = defaultInstance;
                 if (instance == null) {
-                    defaultInstance = instance = load(resolveCatalogPath());
+                    Path path = resolveCatalogPath();
+                    defaultInstance = instance = path == null ? loadPackaged() : load(path);
                 }
             }
         }
@@ -106,6 +108,15 @@ public final class PolicyClauseCatalog {
             return parse(JSON.readTree(Files.readString(path)));
         } catch (IOException e) {
             throw new PolicyRagException("无法读取条款清单 " + path);
+        }
+    }
+
+    static PolicyClauseCatalog loadPackaged() {
+        try (InputStream input = PolicyClauseCatalog.class.getResourceAsStream("/policy-rag/clauses.json")) {
+            if (input == null) throw new PolicyRagException("未找到内置条款清单");
+            return parse(JSON.readTree(input));
+        } catch (IOException e) {
+            throw new PolicyRagException("无法读取内置条款清单");
         }
     }
 
@@ -141,6 +152,6 @@ public final class PolicyClauseCatalog {
                 Path.of("../../docs/ai/clauses.json"))) {
             if (Files.isRegularFile(candidate)) return candidate;
         }
-        throw new PolicyRagException("未找到条款清单 docs/ai/clauses.json");
+        return null;
     }
 }

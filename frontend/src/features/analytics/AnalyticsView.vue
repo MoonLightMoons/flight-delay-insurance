@@ -8,6 +8,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import Feedback from '../../components/Feedback.vue'
 const from=ref('2025-12-01'),to=ref('2026-01-01'),group=ref('CARRIER'),rates=ref<Rate[]>([]),routes=ref<Rate[]>([]),causes=ref<CauseReport>()
 const loading=ref(false),error=ref(''),question=ref(''),asking=ref(false),answer=ref<AgentReply>(),agentError=ref('')
+const rateTruncated=ref(false)
 const localTest=import.meta.env.VITE_LOCAL_TEST==='true'
 const cashFrom=ref(dateOffset(-30)),cashTo=ref(dateOffset(1)),minSample=ref(demoMode||localTest?1:30)
 type Weather={route:string;eligibleFlights:number;weatherKnownFlights:number;severeWeatherFlights:number;severeWeatherDelayRate:number|null;weatherCoverageRate:number|null}
@@ -22,15 +23,19 @@ const reportRows=computed(()=>answer.value?.rows||(Array.isArray(answer.value?.d
 const prompts=['统计不同航司的历史准点率','哪些航线延误率最高？','分析五类延误归因']
 async function load(){
   if(from.value>=to.value||Date.parse(to.value)-Date.parse(from.value)>366*86400000){error.value='请选择最多 366 天的有效历史区间';return}
+  if(group.value==='DAY'&&Date.parse(to.value)-Date.parse(from.value)>100*86400000){
+    error.value='按日统计最多 100 天，请缩短日期区间或选择按月统计。';return
+  }
   loading.value=true;error.value=''
   const args={dateFrom:from.value,dateTo:to.value}
   // 每次最多并发两项，保持与后端从库双连接的限流一致。
-  const first=await Promise.allSettled([get<{items:Rate[]}>('/analytics/on-time-rates',{...args,groupBy:group.value}),get<{items:Rate[]}>('/analytics/route-delay-rates',{...args,limit:10,minSampleCount:minSample.value})] as const)
+  const first=await Promise.allSettled([get<{items:Rate[];truncated?:boolean}>('/analytics/on-time-rates',{...args,groupBy:group.value}),get<{items:Rate[]}>('/analytics/route-delay-rates',{...args,limit:10,minSampleCount:minSample.value})] as const)
   const second=await Promise.allSettled([get<CauseReport>('/analytics/delay-causes',args),get<{items:Weather[]}>('/analytics/severe-weather-routes',{...args,weatherThresholdMinutes:weatherThreshold.value,limit:10,minSampleCount:minSample.value})] as const)
   const cashValid=cashFrom.value<cashTo.value&&Date.parse(cashTo.value)-Date.parse(cashFrom.value)<=366*86400000
   const third=await Promise.allSettled([cashValid?get<{items:Settlement[]}>('/analytics/settlement-ratios',{dateFrom:cashFrom.value,dateTo:cashTo.value,currency:'CNY',groupBy:'MONTH'}):Promise.reject(new Error('结算日期范围最多 366 天。'))] as const)
   const out=[...first,...second,...third] as const
   rates.value=out[0].status==='fulfilled'?out[0].value.items:[];routes.value=out[1].status==='fulfilled'?out[1].value.items:[];causes.value=out[2].status==='fulfilled'?out[2].value:undefined
+  rateTruncated.value=out[0].status==='fulfilled'&&!!out[0].value.truncated
   weather.value=out[3].status==='fulfilled'?out[3].value.items:[];settlements.value=out[4].status==='fulfilled'?out[4].value.items:[]
   weatherError.value=out[3].status==='rejected'?(out[3].reason as Error).message:''
   cashError.value=out[4].status==='rejected'?(out[4].reason as Error).message:''
@@ -65,7 +70,8 @@ onMounted(load)
   <PageHeader title="精算分析" description="历史准点率、航线延误风险、归因统计及自然语言分析。" icon="analytics" tone="purple"/>
   <div class="stack">
     <section class="panel"><header class="panel-heading"><div><h2>历史运力与延误统计</h2><p>{{ demoMode||localTest?'本机使用人工历史样本，延误口径为到达晚点 ≥ 15 分钟':'使用 BTS 历史航班，延误统计口径为到达晚点 ≥ 15 分钟' }}</p></div><AppIcon name="analytics" :size="24"/></header><form class="filters" @submit.prevent="load"><label>开始日期<input type="date" v-model="from" required/></label><label>截止日期（不含）<input type="date" v-model="to" required/></label><label>统计维度<select v-model="group"><option value="CARRIER">按航司</option><option value="MONTH">按月</option><option value="DAY">按日</option></select></label><label>排名最少样本<input type="number" min="1" max="999999999" v-model.number="minSample" required/></label><div class="button-row"><button class="button primary-button" :disabled="loading"><AppIcon name="search" :size="17"/>生成统计</button></div></form></section>
-    <div class="small-grid"><div class="data-metric tone-blue"><small>航班总量</small><strong>{{ rates.length?number(summary.total):'—' }}</strong><small>含取消与改降</small></div><div class="data-metric tone-green"><small>准点率</small><strong>{{ percent(summary.onTime) }}</strong><small>有效样本 {{ number(summary.valid) }}</small></div><div class="data-metric tone-pink"><small>延误率</small><strong>{{ percent(summary.delay) }}</strong><small>延误航班 {{ number(summary.d) }}</small></div></div>
+    <p v-if="rateTruncated" class="callout tone-yellow">分组结果已达到返回上限，下方仅统计已返回的分组。可缩短区间或调整统计维度。</p>
+    <div class="small-grid"><div class="data-metric tone-blue"><small>{{ rateTruncated?'已返回分组航班量':'航班总量' }}</small><strong>{{ rates.length?number(summary.total):'—' }}</strong><small>含取消与改降</small></div><div class="data-metric tone-green"><small>{{ rateTruncated?'已返回分组准点率':'准点率' }}</small><strong>{{ percent(summary.onTime) }}</strong><small>有效样本 {{ number(summary.valid) }}</small></div><div class="data-metric tone-pink"><small>{{ rateTruncated?'已返回分组延误率':'延误率' }}</small><strong>{{ percent(summary.delay) }}</strong><small>延误航班 {{ number(summary.d) }}</small></div></div>
     <Feedback :loading="loading" :error="error"/>
     <div class="split-grid">
       <section class="panel"><header class="panel-heading"><div><h2>准点率分组</h2><p>按有效航班数计算，低样本谨慎解读。</p></div></header><Feedback :empty="!rates.length" :loading="loading"/>

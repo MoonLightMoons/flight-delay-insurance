@@ -35,6 +35,13 @@ class PolicyRagTest {
     private static final PolicyClauseCatalog.ClauseEntry TERMS = get("STD-1.0-3");
     private final PolicyAnswerService service = new PolicyAnswerService(CATALOG, EMPTY, null, null);
 
+    @Test
+    void packagedClausesMatchRepositoryCatalog() {
+        PolicyClauseCatalog packaged = PolicyClauseCatalog.loadPackaged();
+        assertEquals(CATALOG.review(), packaged.review());
+        assertEquals(CATALOG.entries(), packaged.entries());
+    }
+
     private static PolicyClauseCatalog.ClauseEntry get(String id) {
         return CATALOG.entries().stream().filter(e -> e.id().equals(id)).findFirst().orElseThrow();
     }

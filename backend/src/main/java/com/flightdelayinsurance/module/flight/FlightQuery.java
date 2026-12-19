@@ -28,6 +28,7 @@ public class FlightQuery {
         CAST(f.destination_airport_id AS CHAR) destinationAirportId,b.airport_code destinationCode,
         f.data_source dataSource,f.status,f.delay_status delayStatus,f.version,
         f.arrival_delay_minutes arrivalDelayMinutes,f.scheduled_departure_local scheduledDepartureLocal,
+        f.scheduled_departure_hhmm scheduledDepartureHhmm,f.scheduled_arrival_hhmm scheduledArrivalHhmm,
         a.time_zone originTimeZone,b.time_zone destinationTimeZone,
         DATE_FORMAT(t.departure_at,'%Y-%m-%dT%H:%i:%s.%fZ') scheduledDepartureAt,
         DATE_FORMAT(t.arrival_at,'%Y-%m-%dT%H:%i:%s.%fZ') scheduledArrivalAt,

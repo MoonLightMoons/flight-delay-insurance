@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { get, money, label, time, dateOffset, type Account, type Page, type Reconciliation, type Transaction } from '../../api/business'
 import PageHeader from '../../components/PageHeader.vue'
 import AppIcon from '../../components/AppIcon.vue'
@@ -8,14 +8,18 @@ import { actor, isBusiness, isAdmin } from '../../api/session'
 const passengerOnly=isBusiness.value&&!isAdmin.value
 const accountType=ref(passengerOnly?'walletId':'reserveId'), accountId=ref(passengerOnly?actor.value?.walletId||'':'1'), from=ref(dateOffset(-30)), to=ref(dateOffset(1)), businessType=ref('')
 const reserves=ref<Account[]>([]),wallet=ref<Account>(),transactions=ref<Transaction[]>([]),reconcile=ref<Reconciliation>(),total=ref(0),page=ref(1),loading=ref(false),error=ref('')
+let loadEpoch=0
+watch([accountType,accountId],()=>{loadEpoch++;wallet.value=undefined;reconcile.value=undefined;transactions.value=[];total.value=0;loading.value=false;error.value=''},{flush:'sync'})
 async function load(next=1){
   if(from.value>=to.value||Date.parse(to.value)-Date.parse(from.value)>366*86400000){error.value='请选择 366 天以内的有效区间';return}
+  const epoch=++loadEpoch
   loading.value=true;error.value=''
   const args={[accountType.value]:accountId.value,from:from.value+'T00:00:00Z',to:to.value+'T00:00:00Z'}
   const results=await Promise.allSettled([isAdmin.value?get<Page<Account>>('/reserves',{currency:'CNY',pageSize:100}):Promise.resolve(undefined),accountType.value==='walletId'?get<Account>('/wallets/'+accountId.value):Promise.resolve(undefined),
     get<Page<Transaction>>('/fund-transactions',{...args,businessType:businessType.value,page:next,pageSize:12}),isAdmin.value?get<Reconciliation>('/finance/reconciliation',args):Promise.resolve(undefined)])
-  if(results[0].status==='fulfilled'&&results[0].value)reserves.value=results[0].value.items
-  if(results[1].status==='fulfilled'&&results[1].value)wallet.value=results[1].value
+  if(epoch!==loadEpoch)return
+  reserves.value=results[0].status==='fulfilled'&&results[0].value?results[0].value.items:[]
+  wallet.value=results[1].status==='fulfilled'?results[1].value:undefined
   if(results[2].status==='fulfilled'){transactions.value=results[2].value.items;total.value=results[2].value.total;page.value=next}else{transactions.value=[];total.value=0}
   reconcile.value=results[3].status==='fulfilled'?results[3].value:undefined
   const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')error.value=(failed.reason as Error).message

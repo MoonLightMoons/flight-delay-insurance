@@ -160,7 +160,9 @@ export async function demoRequest(path: string, options?: RequestInit): Promise<
     if(products.some(x=>x.productCode===body.productCode&&x.termsVersion===body.termsVersion))throw new Error('产品版本已经存在')
     const product={...body,productId:String(products.length+1),status:'DRAFT'};products.push(product);result=product
   } else if(parts[0]==='insurance-products'&&method==='PATCH'){
-    const product=ensure(products.find(x=>x.productId===parts[1]));product.status=body.status;result=product
+    const product=ensure(products.find(x=>x.productId===parts[1]))
+    if(!((product.status==='DRAFT'&&body.status==='ACTIVE')||(product.status==='ACTIVE'&&body.status==='INACTIVE')))throw new Error('产品版本或状态不允许此操作')
+    product.status=body.status;result=product
   } else if(route==='/insurance-products') result=page(products.filter(x=>p.get('includeInactive')==='true'||x.status==='ACTIVE'),p)
   else if(route==='/policies'&&method==='POST'){
     if(policies.some(x=>x.flightId===body.flightId))throw new Error('同一旅客同一航班只能购买一份保单')
