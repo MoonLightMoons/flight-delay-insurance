@@ -1,0 +1,29 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-timeout: 4000
+      connection-init-sql: "SET time_zone = '+00:00'"
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
+  task:
+    scheduling:
+      pool:
+        size: 2
+server:
+  address: ${BACKEND_ADDRESS:127.0.0.1}
+  error:
+    include-message: never
+    include-stacktrace: never
+analytics:
+  url: ${ANALYTICS_DB_URL:}
+  username: ${ANALYTICS_DB_USERNAME:}
+  password: ${ANALYTICS_DB_PASSWORD:}
+backend:
+  compensate: ${BACKEND_COMPENSATE:false}
+  heartbeat: ${BACKEND_HEARTBEAT:auto}
+  test-database: ${BACKEND_TEST_DB:}

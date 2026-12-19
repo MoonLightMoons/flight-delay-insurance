@@ -27,7 +27,7 @@ const offer = {productId:'2',productCode:'STD',productName:'标准版',termsVers
 const row = {policyId:'17',flightId:winter.flightId,productId:'2',premiumAmount:'20.00',status:'ACTIVE',
   termsSnapshot:offer,effectiveAt:'2027-01-01T00:00:00Z',expiresAt:'2027-01-17T14:00:00Z'}
 
-async function pageFor(t, flights, history=[], subsequent=flights, preview=false, questionsEnabled=false) {
+async function pageFor(t, flights, history=[], subsequent=flights, preview=false, questionsEnabled=false, requestedFlight='') {
   // 浏览器使用非中国时区，避免在北京时间开发机上掩盖偏移错误。
   const page = await browser.newPage({timezoneId:'America/Los_Angeles'})
   t.after(() => page.close())
@@ -49,7 +49,7 @@ async function pageFor(t, flights, history=[], subsequent=flights, preview=false
     if(!Object.hasOwn(payload,path))return route.abort()
     await route.fulfill({json:{code:0,message:'OK',data:payload[path]}})
   })
-  await page.goto(url)
+  await page.goto(url+(requestedFlight?'?flightId='+encodeURIComponent(requestedFlight):''))
   await page.getByRole('heading',{name:'航班延误险'}).waitFor()
   await page.getByText('正在载入行程…').waitFor({state:'hidden'})
   return page
@@ -126,4 +126,13 @@ test('保单提问仅上传保单号，投保前上传当前产品与选定航�
   assert.deepEqual(await ask(),{question:'到达延误119分钟赔吗',productId:'2',flightId:'101'})
   await page.getByRole('button',{name:'我的保单'}).click()
   assert.deepEqual(await ask(),{question:'到达延误119分钟赔吗',policyId:'17'})
+})
+
+test('指定的航班不可用时不自动选择其他航班或允许扣费',async t=>{
+  const page=await pageFor(t,[summer],[],[summer],false,false,'101')
+  const select=page.getByLabel('航班',{exact:true})
+  assert.equal(await select.inputValue(),'')
+  assert.equal(await page.getByText('确认投保并支付').count(),0)
+  await select.selectOption('205')
+  assert.equal(await page.getByText('确认投保并支付').isEnabled(),true)
 })

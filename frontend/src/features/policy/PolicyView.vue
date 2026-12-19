@@ -1,20 +1,31 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { request } from '../../api/http'
 import samples from './replay.json'
+import ProductManager from './ProductManager.vue'
+import { get, percent, dateOffset, localToUtc, localClock, type Flight as ApiFlight, type Account as ApiAccount, type Page, type Rate } from '../../api/business'
+import { actor, isBusiness, isAdmin, isPassenger, takeLegacyPreview } from '../../api/session'
 
 type Flight = {flightId:string; flightNo:string; origin:string; destination:string; originName:string; destinationName:string; departure:string; arrival:string; scheduledDepartureUtc:string; originTimeZone:string}
 type Terms = {productId:string; productCode:string; productName:string; termsVersion:string; premiumAmount:string;
  payoutAmount:string; cancellationAmount:string; cutoffMinutes:number; delayThresholdMinutes:number; coverageHours:number; exclusionText:string}
 type Row = {policyId:string; flightId:string; productId:string; premiumAmount:string; status:string}
 type Policy = Row & {termsSnapshot:Terms; effectiveAt:string; expiresAt:string}
-type Account = {name:string; balance:string; reserve:string; entries:number}
+type Account = {name:string; balance:string; reserve?:string; entries?:number}
 type Reply = {mode:string; answer:string; context?:string; citations:{id:string; title:string; article:string; url:string; kind:string; body:string}[]}
 const preview=ref(false),previewQa=ref(false)
+const ready=ref(false)
 const flights=ref<Flight[]>([]), products=ref<Terms[]>([]), rows=ref<Row[]>([])
 const account=ref<Account>(), detail=ref<Policy>(), flightId=ref(''), productId=ref('')
+const policyPage=ref(1),policyTotal=ref(0),policyStatus=ref('')
 const busy=ref(false), asking=ref(false), problem=ref(''), receipt=ref(''), input=ref('到达延误119分钟赔吗')
-const reply=ref<Reply>(), activeTab=ref('投保'),sampleId=ref(1), pending=ref('')
+const reply=ref<Reply>(), activeTab=ref(isBusiness.value&&isAdmin.value?'产品管理':'投保'),sampleId=ref(1), pending=ref('')
+const tabs=computed(()=>isBusiness.value?(isAdmin.value?['产品管理','我的保单','历史试算']:['投保','我的保单','历史试算']):['投保','我的保单','历史试算','产品管理'])
+const requestedFlight=useRoute().query.flightId
+const selectionWarning=ref('')
+let routeRequestHandled=false
+const risk=ref<Rate>(),riskError=ref('')
 const flight=computed(()=>flights.value.find(f=>f.flightId===flightId.value))
 const offer=computed(()=>products.value.find(x=>x.productId===productId.value))
 const terms=computed(()=>activeTab.value==='我的保单'?detail.value?.termsSnapshot:offer.value)
@@ -32,28 +43,86 @@ const example=['到达延误119分钟赔吗','到达延误120分钟赔吗','取�
 let turn=0
 watch([activeTab,flightId,productId,detail],()=>{reply.value=undefined; turn++})
 watch([flightId,productId,activeTab],()=>{problem.value='';receipt.value='';pending.value=''})
+watch(flightId,id=>{if(id)selectionWarning.value=''})
+function chooseFlight(){
+  if(flights.value.some(f=>f.flightId===flightId.value))return
+  // 航班详情页指定的航班失效时，必须让旅客重新确认行程。
+  if(typeof requestedFlight==='string'){
+    const match=!routeRequestHandled?flights.value.find(f=>f.flightId===requestedFlight):undefined
+    routeRequestHandled=true
+    flightId.value=match?.flightId||''
+    if(!match)selectionWarning.value='原指定航班当前不可投保，请重新选择要购买的航班。'
+    return
+  }
+  flightId.value=flights.value[0]?.flightId||''
+}
+let riskTurn=0
+watch(flightId,async id=>{
+  const turn=++riskTurn;risk.value=undefined;riskError.value=''
+  if(!id)return
+  try{
+    const f=await get<{originAirportId:string;destinationAirportId:string}>('/flights/'+id)
+    const result=await get<Rate|{items:Rate[]}>('/analytics/route-risk',{dateFrom:'2025-12-01',dateTo:'2026-01-01',originAirportId:f.originAirportId,destinationAirportId:f.destinationAirportId})
+    if(turn===riskTurn){risk.value='items' in result?result.items[0]:result;if(!risk.value)riskError.value='该航线暂无有效历史样本。'}
+  }catch{if(turn===riskTurn)riskError.value='航线风险统计暂不可用。'}
+})
 async function refresh(){
-  const demo=await request<{flights:Flight[];account?:Account;readOnly?:boolean;questionsEnabled?:boolean}>('/policy-demo')
+  if(isBusiness.value){
+    const [offers,list]=await Promise.all([get<Page<Terms>>('/insurance-products',{pageSize:100,status:isPassenger.value?'ACTIVE':undefined}),get<Page<Row>>('/policies',{page:policyPage.value,pageSize:20,status:policyStatus.value})])
+    products.value=offers.items;rows.value=list.items;policyTotal.value=list.total
+    if(isPassenger.value){
+      const [available,wallet]=await Promise.all([get<Page<ApiFlight>>('/flights',{dateFrom:dateOffset(-1),dateTo:dateOffset(30),dataSource:'SIMULATED',status:'SCHEDULED',pageSize:100}),actor.value?.walletId?get<ApiAccount>('/wallets/'+actor.value.walletId):Promise.resolve(undefined)])
+      const candidates=[...available.items]
+      if(typeof requestedFlight==='string'&&!candidates.some(f=>f.flightId===requestedFlight)){
+        try{const selected=await get<ApiFlight>('/flights/'+requestedFlight);if(selected.status==='SCHEDULED'&&selected.dataSource==='SIMULATED')candidates.unshift(selected)}catch{/* 失效行程保留当前候选 */}
+      }
+      flights.value=candidates.flatMap(f=>{
+        const departure=f.scheduledDepartureAt||localToUtc(f.scheduledDepartureLocal||'',f.originTimeZone)
+        if(!departure)return []
+        return [{flightId:f.flightId,flightNo:f.carrierCode+f.flightNumber,origin:f.originCode,destination:f.destinationCode,originName:f.originCode,destinationName:f.destinationCode,
+          departure:f.flightDate+' '+localClock(departure,f.originTimeZone),arrival:localClock(f.scheduledArrivalAt,f.destinationTimeZone).replace(':',''),scheduledDepartureUtc:departure,originTimeZone:f.originTimeZone||''}]
+      })
+      chooseFlight()
+      account.value=wallet?{name:'旅客 #'+actor.value?.passengerId,balance:wallet.balanceAmount}:undefined
+    }
+    if(!offer.value)productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId??''
+    ready.value=true
+    return
+  }
+  type Preview={flights:Flight[];account?:Account;readOnly?:boolean;questionsEnabled?:boolean}
+  const demo=takeLegacyPreview<Preview>()??await request<Preview>('/policy-demo')
   const [offers,list]=demo.readOnly?[{items:[]},{items:[]}]:await Promise.all([
     request<{items:Terms[]}>('/insurance-products?pageSize=100'),request<{items:Row[]}>('/policies?pageSize=100')])
   preview.value=!!demo.readOnly
   previewQa.value=preview.value&&!!demo.questionsEnabled
   account.value=demo.account; flights.value=demo.flights; products.value=offers.items; rows.value=list.items
   // 保单可能属于已经结束的行程。每次刷新都以当前可选航班为准。
-  if(!demo.flights.some(f=>f.flightId===flightId.value)) flightId.value=demo.flights[0]?.flightId??''
-  if(!offer.value) productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId
+  chooseFlight()
+  if(!offer.value) productId.value=offers.items.find(p=>p.productCode==='STD')?.productId??offers.items[0]?.productId??''
+  ready.value=true
+}
+async function loadPolicies(next=1){
+  if(!isBusiness.value)return
+  problem.value=''
+  try{
+    const result=await get<Page<Row>>('/policies',{page:next,pageSize:20,status:policyStatus.value})
+    rows.value=result.items;policyTotal.value=result.total;policyPage.value=next
+    if(!rows.value.some(r=>r.policyId===detail.value?.policyId)){detail.value=undefined;if(rows.value[0])await openPolicy(rows.value[0])}
+  }catch(e){problem.value=(e as Error).message}
 }
 onMounted(async()=>{try{await refresh(); if(rows.value[0]) detail.value=await request<Policy>('/policies/'+rows.value[0].policyId)}
-  catch{problem.value='航班信息加载失败，请核对服务和数据库连接。'}})
+  catch(e){problem.value=(e as Error).message||'航班信息加载失败，请核对服务和数据库连接。'}})
 async function submit(){
-  if(busy.value||preview.value||!flight.value||!offer.value)return
+  if(busy.value||preview.value||!isPassenger.value||!flight.value||!offer.value)return
   busy.value=true; problem.value='';receipt.value=''
+  const storageKey='pending-policy-'+(actor.value?.userId||'demo')+'-'+flightId.value+'-'+productId.value
   try{
-    pending.value ||= crypto.randomUUID()
+    pending.value ||= sessionStorage.getItem(storageKey)||crypto.randomUUID()
+    if(isBusiness.value)sessionStorage.setItem(storageKey,pending.value)
     const result=await request<Policy>('/policies',{method:'POST',
       headers:{'Content-Type':'application/json','Idempotency-Key':pending.value},
       body:JSON.stringify({flightId:flightId.value,productId:productId.value})})
-    detail.value=result;pending.value=''; receipt.value='保单 #'+result.policyId+' 已生效，已支付 '+result.premiumAmount+' 元'
+    detail.value=result;pending.value='';sessionStorage.removeItem(storageKey);receipt.value='保单 #'+result.policyId+' 已生效，已支付 '+result.premiumAmount+' 元'
     await refresh()
   }catch(e){problem.value=(e as Error).message}
   finally{busy.value=false}
@@ -81,12 +150,13 @@ async function ask(){
 <template>
   <div class="desk">
     <div class="heading">
-      <h1>航班延误险</h1><span class="badge">{{ preview?'航班只读预览':'模拟投保' }}</span>
-      <nav v-if="account&&!preview"><button v-for="tab in ['投保','我的保单','历史试算']" :key="tab" :class="{chosen:activeTab===tab}"
+      <h1>航班延误险</h1><span class="badge">{{ preview?'航班只读预览':isBusiness?(isAdmin?'保险管理':'在线投保'):'模拟投保' }}</span>
+      <nav v-if="ready&&!preview"><button v-for="tab in tabs" :key="tab" :class="{chosen:activeTab===tab}"
         :disabled="busy" @click="activeTab=tab">{{ tab }}</button></nav>
     </div>
-    <p v-if="!account&&!preview" role="status">{{ problem||'正在载入行程…' }}</p>
-    <div v-else :class="preview&&!previewQa?'preview':'grid'">
+    <p v-if="!ready" role="status">{{ problem||'正在载入行程…' }}</p>
+    <div v-else-if="activeTab==='产品管理'"><ProductManager :offers="products" @changed="refresh().catch(e=>problem=e.message)"/></div>
+    <div v-else :class="(preview&&!previewQa)||(isBusiness&&isAdmin)?'preview':'grid'">
       <section>
         <template v-if="activeTab==='投保'&&flight">
           <div class="ticket">
@@ -99,10 +169,12 @@ async function ask(){
               <div><strong>{{ flight.departure.slice(-5) }}</strong><div>{{ flight.originName }} · {{ flight.origin }}（当地）</div></div>
               <div class="path"><small>{{ flight.flightNo }}　直飞</small><div class="line">
                 <svg width="28" height="22" viewBox="0 0 28 22" role="img" aria-label="飞往"><path fill="currentColor" d="M1 4h3l4 5h4L8 0h3l8 9h5q6 2 0 4h-5l-8 9H8l4-9H8l-4 5H1l2-7Z"/></svg></div></div>
-              <div><strong>{{ flight.arrival.slice(0,2) }}:{{ flight.arrival.slice(2) }}</strong><div>{{ flight.destinationName }} · {{ flight.destination }}</div></div>
+              <div><strong>{{ flight.arrival.length===4?flight.arrival.slice(0,2)+':'+flight.arrival.slice(2):'—' }}</strong><div>{{ flight.destinationName }} · {{ flight.destination }}</div></div>
             </div>
             <div v-if="cutoff" class="cut">{{ preview?'标准版示例 · ':'' }}计划起飞前 {{ cutoffMinutes }} 分钟截止　·　{{ cutoff }}（北京时间）</div>
           </div>
+          <div v-if="risk" class="callout tone-yellow"><strong>航线历史风险 · 2025 年 12 月</strong><br/>有效样本 {{ risk.eligibleFlights }} 班，延误率 {{ percent(risk.delayRate) }}。{{ risk.lowSample?'样本量较低，请谨慎参考。':'' }}</div>
+          <p v-else-if="riskError" class="fine">{{ riskError }}</p>
           <p v-if="preview" class="fine">行程按起降机场当地时间显示。此处仅预览计划航班，投保和支付在隔离测试库中演示。</p>
           <p v-else-if="!offer" role="status">暂无在售保障方案。</p>
           <template v-else>
@@ -127,8 +199,13 @@ async function ask(){
           </div>
           </template>
         </template>
+        <template v-else-if="activeTab==='投保'&&flights.length">
+          <div class="ticket"><label>重新选择行程<select aria-label="航班" v-model="flightId"><option value="" disabled>请选择要投保的航班</option><option v-for="f in flights" :key="f.flightId" :value="f.flightId">{{ f.flightNo }}　{{ f.departure.slice(0,10) }}　{{ f.origin }} → {{ f.destination }}</option></select></label></div>
+          <p class="callout tone-yellow" role="status">{{ selectionWarning||'请选择航班后再进行投保。' }}</p>
+        </template>
         <template v-else-if="activeTab==='我的保单'">
-          <h2>我的保单 · {{ rows.length }} 份</h2>
+          <h2>{{ isBusiness&&isAdmin?'全部保单':'我的保单' }} · {{ isBusiness?policyTotal:rows.length }} 份</h2>
+          <div v-if="isBusiness" class="button-row" style="margin:12px 0"><label class="field">保单状态<select v-model="policyStatus" @change="loadPolicies()"><option value="">全部</option><option value="ACTIVE">已生效</option><option value="PENDING">待生效</option><option value="EXPIRED">已到期</option><option value="CANCELLED">已取消</option></select></label><button class="button small-button" :disabled="policyPage<=1" @click="loadPolicies(policyPage-1)">上一页</button><span class="muted">第 {{ policyPage }} 页</span><button class="button small-button" :disabled="policyPage*20>=policyTotal" @click="loadPolicies(policyPage+1)">下一页</button></div>
           <div v-if="!rows.length" class="panel">尚无保单。选择行程和保障方案后即可投保。</div>
           <template v-else>
             <div class="chips"><button v-for="r in rows" :key="r.policyId" :aria-pressed="detail?.policyId===r.policyId" @click="openPolicy(r)">#{{ r.policyId }}　{{ route(r.flightId) }}</button></div>
@@ -168,10 +245,10 @@ async function ask(){
         <div v-if="account&&!preview" class="panel wallet">
           <div class="split"><b>{{ account.name }} · 旅客钱包</b><small>CNY</small></div>
           <strong>¥ {{ account.balance }}</strong>
-          <div class="split"><span>本账户保费流水</span><b>{{ account.entries }} 笔</b></div>
-          <div class="split"><span>模拟准备金余额</span><b>{{ account.reserve }} 元</b></div>
+          <div v-if="account.entries!==undefined" class="split"><span>本账户保费流水</span><b>{{ account.entries }} 笔</b></div>
+          <div v-if="account.reserve!==undefined" class="split"><span>模拟准备金余额</span><b>{{ account.reserve }} 元</b></div>
         </div>
-        <div class="panel qa" v-if="terms||previewQa">
+        <div class="panel qa" v-if="(terms||previewQa)&&isPassenger">
           <h2>条款问答</h2>
           <small v-if="previewQa">标准版 v1.0 · 课程示例 · {{ flight?.flightNo }} 模拟航班</small>
           <small v-else-if="terms">{{ activeTab==='我的保单'?'保单 #'+detail?.policyId+' 快照':'当前方案' }} · {{ terms.productName }} v{{ terms.termsVersion }}</small>

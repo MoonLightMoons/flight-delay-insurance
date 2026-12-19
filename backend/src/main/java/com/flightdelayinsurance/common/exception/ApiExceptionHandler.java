@@ -44,4 +44,31 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         HttpStatus httpStatus = HttpStatus.resolve(status.value());
         return httpStatus == null ? "请求失败" : httpStatus.getReasonPhrase();
     }
+
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> conflict(Exception error) {
+        return failure(409,"数据重复或关联记录不符合约束",error);
+    }
+
+    @ExceptionHandler({org.springframework.dao.DataAccessException.class,
+            org.springframework.transaction.TransactionException.class})
+    public ResponseEntity<ApiResponse<Void>> database(Exception error) {
+        return failure(503,"数据库服务暂不可用，请稍后以原请求号查询",error);
+    }
+
+    @ExceptionHandler(org.springframework.beans.BeanInstantiationException.class)
+    public ResponseEntity<ApiResponse<Void>> bind(org.springframework.beans.BeanInstantiationException error) {
+        if (error.getMostSpecificCause() instanceof BusinessException ex) return handleBusinessException(ex);
+        return unexpected(error);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> unexpected(Exception error) {
+        return failure(500,"系统处理异常",error);
+    }
+
+    private ResponseEntity<ApiResponse<Void>> failure(int status,String message,Exception error) {
+        logger.warn("请求异常 "+status+" "+error.getClass().getSimpleName());
+        return ResponseEntity.status(status).body(ApiResponse.failure(status,message));
+    }
 }

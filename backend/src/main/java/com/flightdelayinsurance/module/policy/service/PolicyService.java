@@ -18,7 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static com.flightdelayinsurance.module.policy.service.PolicyRule.*;
 
 @Service
-@Profile("policy-demo")
+@Profile({"policy-demo","business"})
 public class PolicyService {
     private final PolicyMapper dao;
     private final PremiumPort finance;
@@ -38,7 +38,12 @@ public class PolicyService {
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
     public Map<String,Object> detail(long uid,long pid) {
-        var result=dao.detail(uid,pid);
+        return decodeSnapshot(dao.detail(uid,pid));
+    }
+    public Map<String,Object> detailForAdmin(long pid) {
+        return decodeSnapshot(dao.detailForAdmin(pid));
+    }
+    private Map<String,Object> decodeSnapshot(Map<String,Object> result) {
         if (result==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无此保单");
         try { result.put("termsSnapshot",json.readTree(result.get("termsSnapshot").toString())); }
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }
@@ -51,7 +56,7 @@ public class PolicyService {
             catch (PessimisticLockingFailureException e) {
                 if (attempt>=3) throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"系统忙，请使用原请求号重试");
             } catch (DataAccessException e) {
-                org.slf4j.LoggerFactory.getLogger(PolicyService.class).error("投保写入异常，事务已回滚",e);
+                org.slf4j.LoggerFactory.getLogger(PolicyService.class).error("投保写入异常 {}",e.getClass().getSimpleName());
                 throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR,"投保处理失败，请核实原请求结果");
             }
         }
@@ -89,7 +94,7 @@ public class PolicyService {
         order.put("createdAt",now);
         var departure=LocalDateTime.ofInstant(dep,ZoneOffset.UTC);
         order.put("expiresAt",departure.plusHours((int)p.get("coverageHours")));
-        dao.create(order);
+        if (dao.create(order)!=1) throw conflict("创建保单失败");
         long pid=((Number)order.get("policyId")).longValue();
         finance.collect(pid,uid,Long.parseLong(p.get("reserveId").toString()),
                 new BigDecimal(p.get("premiumAmount").toString()),(String)p.get("currency"));

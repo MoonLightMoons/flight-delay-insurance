@@ -140,7 +140,7 @@ GET /api/policies/1
 
 - 投保前按 productId 读取产品版本、保费、投保提前量和保障规则。选中航班后，[查询语句](../../backend/src/main/java/com/flightdelayinsurance/module/policy/mapper/PolicyMapper.java)按 flight_id 找到航班标识，以 flight_date、flight_id 和 data_source 关联航班计划，并读取起飞机场时区。共享库的[只读入口](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/FlightPreviewController.java)只使用可选的模拟航班和课程标准版 1.0。
 - 投保后根据当前旅客与 policyId 找回签发快照。保单已绑定航班，客户端不能另传 flightId。已到达航班以 actual_arrival_at_utc 为事件时间，其余事件按航班号对应的 flight_id、版本和状态关联运行日志。事件须满足 effectiveAt ≤ 事件时间 < expiresAt。已到期保单仍可回查保障期内发生的到达事件。
-- [问答服务](../../scripts/policy/rag/answer.mjs)依产品和版本选取证据。确定时长与条款参数由程序试算。一般条款、法规和多条比较在页面分别展示出处。例子与实测范围见[联合问答记录](../sql-evidence/policy/rag/joint-cases.json)。
+- [问答服务](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyAnswerService.java)依产品和版本选取证据。确定时长与条款参数由程序试算。一般条款、法规和多条比较在页面分别展示出处。例子与实测范围见[联合问答记录](../sql-evidence/policy/rag/joint-cases.json)。
 
 ## 6　团队接入
 

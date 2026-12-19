@@ -5,7 +5,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import socket
 import subprocess as sp
 import time
@@ -188,27 +187,45 @@ def rag_configured():
     return all(os.getenv('POLICY_'+k) for k in ('QDRANT_URL','EMBEDDING_BASE_URL','EMBEDDING_MODEL'))
 
 
+def rag_env():
+    keys = ['QDRANT_URL','QDRANT_COLLECTION','QDRANT_API_KEY','EMBEDDING_QUERY_PREFIX','EMBEDDING_DOCUMENT_PREFIX']
+    keys += [name+'_'+key for name in ('EMBEDDING','CHAT','RERANK') for key in ('BASE_URL','API_KEY','MODEL')]
+    return {'POLICY_'+k:os.environ['POLICY_'+k] for k in keys if 'POLICY_'+k in os.environ}
+
+
+def jar_path():
+    jar = next((ROOT/'backend/target').glob('flight-delay-insurance-*.jar'),None)
+    if not jar:
+        raise RuntimeError("请先在 backend 目录执行 .\\mvnw.cmd -DskipTests package")
+    return jar
+
+
+def java_bin():
+    return str(Path(os.environ['JAVA_HOME'])/'bin/java.exe') if os.getenv('JAVA_HOME') else 'java'
+
+
 def rag():
     if not rag_configured():
         raise RuntimeError('请先配置 Qdrant 与 Embedding 并发布条款。详见 scripts/policy/README.md')
-    keys = ['QDRANT_URL','QDRANT_COLLECTION','QDRANT_API_KEY','EMBEDDING_QUERY_PREFIX','EMBEDDING_DOCUMENT_PREFIX']
-    keys += [name+'_'+key for name in ('EMBEDDING','CHAT','RERANK') for key in ('BASE_URL','API_KEY','MODEL')]
-    env = {'POLICY_'+k:os.environ['POLICY_'+k] for k in keys if 'POLICY_'+k in os.environ}
-    return process([shutil.which('node') or 'node','serve.mjs'],env,18084,'/health','rag.log',HERE/'rag')
+    # 兼容脚本的 /ask 入口：与主应用同一套 Java 问答实现，只在本地回环提供该接口。
+    return process([java_bin(),'-Xmx192m','-jar',str(jar_path()),'--server.port=18084',
+        '--server.address=127.0.0.1','--spring.profiles.active=rag-acceptance',
+        '--policy.rag.ask-api=true','--spring.main.banner-mode=off',
+        '--logging.level.root=WARN'],rag_env(),18084,'/health','rag.log')
 
 
-def app(db, port=18083, admin=None, questions=False):
-    jar = next((ROOT/'backend/target').glob('*.jar'),None)
-    if not jar or not (ROOT/'frontend/dist/index.html').is_file():
-        raise RuntimeError("请先打包后端并构建前端")
+def app(db, port=18083, admin=None, questions=False, qa_env=None):
+    jar = jar_path()
+    if not (ROOT/'frontend/dist/index.html').is_file():
+        raise RuntimeError("请先构建前端")
     env = dict(DB_URL=db.url,DB_USERNAME=db.username,DB_PASSWORD=db.password,SERVER_PORT=str(port))
     if questions:
         env['POLICY_PREVIEW_QA']='true'
+        env.update(qa_env or {})
     if db.isolated:
         env.update(POLICY_ADMIN_KEY=admin or secrets.token_hex(20),POLICY_TEST_DB=db.schema)
-    java = Path(os.environ['JAVA_HOME'])/'bin/java.exe' if os.getenv('JAVA_HOME') else 'java'
     profile = 'policy-demo' if db.isolated else 'policy-preview'
-    return process([str(java),'-Xmx288m','-Dfile.encoding=UTF-8','-jar',str(jar),
+    return process([java_bin(),'-Xmx288m','-Dfile.encoding=UTF-8','-jar',str(jar),
         '--spring.profiles.active='+profile,'--spring.datasource.hikari.read-only='+str(not db.isolated).lower(),
         '--server.address=127.0.0.1','--spring.web.resources.static-locations='+(ROOT/'frontend/dist').as_uri()+'/',
         '--spring.jackson.deserialization.fail-on-unknown-properties=true'],
@@ -230,14 +247,8 @@ def main():
     with ExitStack() as stack:
         if args.demo:
             db = authorize_test(db)
-        questions = False
-        if rag_configured():
-            try:
-                stack.enter_context(rag())
-                questions = True
-            except (OSError,RuntimeError,TimeoutError) as err:
-                print('问答服务启动失败，其他功能可继续使用。',err)
-        stack.enter_context(app(db,questions=questions))
+        questions = rag_configured()
+        stack.enter_context(app(db,questions=questions,qa_env=rag_env() if questions else None))
         url = 'http://127.0.0.1:18083/policies'
         print('隔离投保演示' if db.isolated else '远端航班只读预览',url,flush=True)
         if not args.no_browser:
