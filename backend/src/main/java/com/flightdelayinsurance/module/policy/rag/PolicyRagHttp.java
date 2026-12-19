@@ -79,7 +79,8 @@ final class PolicyRagHttp {
         var input = body.putArray("input");
         for (String text : texts) input.add((prefix == null ? "" : prefix) + text);
         body.put("encoding_format", "float");
-        JsonNode response = sender.send(embedding.base() + "/embeddings", body, auth(embedding.key()), "POST", 7000);
+        JsonNode response = sender.send(embedding.base() + "/embeddings", body, auth(embedding.key()), "POST",
+                cfg.embedTimeoutMs());
         JsonNode data = response == null ? null : response.get("data");
         if (data == null || !data.isArray() || data.size() != texts.size())
             throw new PolicyRagException("向量数量不符");
