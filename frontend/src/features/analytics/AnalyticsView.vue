@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { get, write, number, label, percent, dateOffset, type Rate, type CauseReport, type AgentReply } from '../../api/business'
+import { ApiError } from '../../api/http'
 import { isBusiness } from '../../api/session'
 import { demoMode } from '../../api/demo'
 import PageHeader from '../../components/PageHeader.vue'
@@ -19,7 +20,10 @@ const toolOptions=[{value:'AUTO',label:'根据问题匹配统计'},{value:'get_o
 const weather=ref<Weather[]>([]),settlements=ref<Settlement[]>([]),weatherError=ref(''),cashError=ref(''),weatherThreshold=ref(120)
 const summary=computed(()=>{const total=rates.value.reduce((s,r)=>s+r.totalFlights,0),valid=rates.value.reduce((s,r)=>s+r.eligibleFlights,0),d=rates.value.reduce((s,r)=>s+r.delayedFlights,0);return {total,valid,delay:valid?d/valid:null,onTime:valid?(valid-d)/valid:null,d}})
 const causeItems=computed(()=>causes.value?.items||causes.value?.causes||[])
-const reportRows=computed(()=>answer.value?.rows||(Array.isArray(answer.value?.data)?answer.value.data as Record<string,unknown>[]:[]))
+const reportRows=computed(()=>answer.value?.rows||toolResult.value?.rows||(Array.isArray(answer.value?.data)?answer.value.data as Record<string,unknown>[]:[]))
+const chart=computed(()=>answer.value?.chart)
+const chartSeries=computed(()=>chart.value?.series||[])
+const chartMax=computed(()=>Math.max(...chartSeries.value.map(s=>Math.abs(s.value||0)),1))
 const prompts=['统计不同航司的历史准点率','哪些航线延误率最高？','分析五类延误归因']
 async function load(){
   if(from.value>=to.value||Date.parse(to.value)-Date.parse(from.value)>366*86400000){error.value='请选择最多 366 天的有效历史区间';return}
@@ -51,8 +55,30 @@ function matchTool(q:string){
   if(/航班|明细/.test(q))return 'search_flights'
   return ''
 }
+function chartValue(value:number|null|undefined){
+  if(value==null)return '—'
+  const unit=chart.value?.unit
+  if(unit==='ratio')return percent(value)
+  if(unit==='minutes')return value.toFixed(1)+' 分钟'
+  if(unit==='CNY')return '¥'+value.toFixed(2)
+  return String(value)
+}
+function chartWidth(value:number|null|undefined){return !value?'0%':Math.min(100,Math.abs(value)/chartMax.value*100)+'%'}
 async function ask(){if(!question.value.trim()||asking.value)return;asking.value=true;answer.value=undefined;toolResult.value=undefined;agentError.value='';try{
-  if(!isBusiness.value){answer.value=await write<AgentReply>('/analytics/agent/queries','POST',{question:question.value.trim(),chartPreference:'AUTO'});return}
+  if(isBusiness.value){
+    try{
+      answer.value=await write<AgentReply>('/analytics/agent/queries','POST',{question:question.value.trim(),chartPreference:'AUTO'})
+      const results=answer.value.results||[]
+      toolResult.value=results.length?results[results.length-1]:undefined
+      return
+    }catch(e){
+      // 模型未配置或从库不可用时回退到受控工具，保留原有可用性。
+      if(!(e instanceof ApiError)||e.status!==503)throw e
+    }
+  }else{
+    answer.value=await write<AgentReply>('/analytics/agent/queries','POST',{question:question.value.trim(),chartPreference:'AUTO'})
+    return
+  }
   const tool=toolChoice.value==='AUTO'?matchTool(question.value):toolChoice.value
   if(!tool){answer.value={status:'NEED_CLARIFICATION',answer:'请选定支持的统计工具，或调整提问。'};return}
   const parameters:Record<string,string>={dateFrom:tool==='get_settlement_ratios'?cashFrom.value:from.value,dateTo:tool==='get_settlement_ratios'?cashTo.value:to.value,limit:tool==='get_delay_causes'?'5':'10'}
@@ -60,7 +86,7 @@ async function ask(){if(!question.value.trim()||asking.value)return;asking.value
   if(tool==='get_route_delay_rates'||tool==='get_severe_weather_routes')parameters.minSampleCount=String(minSample.value)
   if(tool==='get_severe_weather_routes')parameters.weatherThresholdMinutes=String(weatherThreshold.value)
   if(tool==='get_settlement_ratios'){parameters.currency='CNY';parameters.groupBy='MONTH'}
-  const results=await write<ToolResult[]>('/analytics/agent/tools','POST',{calls:[{tool,parameters}]})
+  const results=await write<{tool:string;dataAsOf:string;rowCount:number;warnings:string[];rows:Record<string,unknown>[];columns:{key:string;label:string;type:string;unit:string}[]}[]>('/analytics/agent/tools','POST',{calls:[{tool,parameters}]})
   toolResult.value=results[0]
   answer.value={status:'SUCCESS',answer:'已使用所选日期范围查询受控统计接口。',rows:toolResult.value?.rows||[]}
 }catch(e){agentError.value=(e as Error).message}finally{asking.value=false}}
@@ -81,9 +107,14 @@ onMounted(load)
     <section class="panel"><header class="panel-heading"><div><h2>航线延误率排名</h2><p>按延误率排序 · 同向航线独立统计。</p></div></header><Feedback :loading="loading" :empty="!routes.length"/><div v-if="routes.length" class="table-wrap"><table><thead><tr><th>航线</th><th>总航班</th><th>有效样本</th><th>延误率</th><th>平均到达延误</th><th>样本情况</th></tr></thead><tbody><tr v-for="(r,i) in routes" :key="r.route||i"><td class="mono">{{ r.route||r.groupKey||(r.originCode+' → '+r.destinationCode) }}</td><td>{{ number(r.totalFlights) }}</td><td>{{ number(r.eligibleFlights) }}</td><td><span class="status-badge tone-pink">{{ percent(r.delayRate) }}</span></td><td>{{ r.averageArrivalDelayMinutes?.toFixed(1)??'—' }} 分钟</td><td>{{ r.lowSample?'低样本':'正常' }}</td></tr></tbody></table></div></section>
     <div class="split-grid"><section class="panel"><header class="panel-heading"><div><h2>严重天气航线</h2><p>天气延误严格超过设定分钟数。</p></div></header><form class="button-row" @submit.prevent="load"><label class="field">天气阈值（分钟）<input type="number" min="0" max="1440" v-model.number="weatherThreshold" required/></label><button class="button small-button">更新</button></form><Feedback :loading="loading" :error="weatherError" :empty="!weather.length"/><div v-if="weather.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>航线</th><th>天气有效数</th><th>严重天气占比</th></tr></thead><tbody><tr v-for="r in weather" :key="r.route"><td>{{ r.route }}</td><td>{{ r.weatherKnownFlights }}</td><td>{{ percent(r.severeWeatherDelayRate) }}</td></tr></tbody></table></div></section>
     <section class="panel"><header class="panel-heading"><div><h2>结算赔付比</h2><p>当期现金赔款金额 ÷ 保费金额</p></div></header><form class="form-grid" @submit.prevent="load"><label>结算开始日期<input type="date" v-model="cashFrom" required/></label><label>结算截止日期<input type="date" v-model="cashTo" required/></label><button class="button small-button" :disabled="loading">更新结算统计</button></form><Feedback :loading="loading" :error="cashError" :empty="!settlements.length"/><div v-if="settlements.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>期间</th><th>保费</th><th>赔款</th><th>赔付比</th></tr></thead><tbody><tr v-for="(r,i) in settlements" :key="i"><td>{{ r.groupKey||r.period||'—' }}</td><td>¥{{ r.premiumAmount }}</td><td>¥{{ r.payoutAmount }}</td><td>{{ percent(r.cashPayoutRatio) }}</td></tr></tbody></table></div></section></div>
-    <section class="panel"><header class="panel-heading"><div><h2>精算问答助手</h2><p>{{ isBusiness?'按关键词匹配白名单工具，或手动选择工具。日期使用本页筛选区间。':'使用自然语言查询模拟统计数据。' }}</p></div><div class="heading-icon tone-purple"><AppIcon name="spark" :size="23"/></div></header>
-      <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">受控工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
+    <section class="panel"><header class="panel-heading"><div><h2>精算问答助手</h2><p>{{ isBusiness?'自然语言调用受控统计工具，参数、SQL 与数值均由服务端核验；模型未配置时自动回退到手动选择。':'使用自然语言查询模拟统计数据。' }}</p></div><div class="heading-icon tone-purple"><AppIcon name="spark" :size="23"/></div></header>
+      <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">回退工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
       <div v-if="answer" class="callout"><b>{{ answer.status==='NEED_CLARIFICATION'?'需要补充信息':'分析结果' }}</b><p>{{ answer.answer||answer.message||answer.clarification||'已返回查询结果' }}</p></div>
+      <div v-if="chartSeries.length" class="panel" style="margin:14px 0">
+        <header class="panel-heading"><div><h2>{{ chart?.title||'统计图表' }}</h2><p>{{ chart?.type }} · {{ chart?.note||('数据水位 '+ (answer?.dataAsOf||'—')) }}</p></div><AppIcon name="analytics" :size="22"/></header>
+        <div class="bar-list"><div class="bar-line" v-for="(item,i) in chartSeries" :key="i"><span>{{ item.label }}</span><div class="bar-track"><span :class="['tone-blue','tone-green','tone-pink','tone-yellow','tone-purple'][i%5]" :style="{width:chartWidth(item.value)}"></span></div><strong>{{ chartValue(item.value) }}</strong></div></div>
+      </div>
+      <p v-if="answer?.warnings?.length" class="callout tone-yellow" style="margin-bottom:10px">{{ answer.warnings.join('；') }}</p>
       <p v-if="toolResult" class="muted" style="margin-bottom:10px">数据水位 {{ toolResult.dataAsOf }} · {{ toolResult.rowCount }} 行。{{ toolResult.warnings?.join('；') }}</p>
       <div v-if="reportRows.length" class="table-wrap"><table><thead><tr><th v-for="key in Object.keys(reportRows[0])" :key="key">{{ toolResult?.columns.find(c=>c.key===key)?.label||key }}</th></tr></thead><tbody><tr v-for="(row,i) in reportRows" :key="i"><td v-for="key in Object.keys(reportRows[0])" :key="key">{{ /Rate$|Ratio$|Share$/.test(key)&&typeof row[key]==='number'?percent(row[key] as number):row[key]??'—' }}</td></tr></tbody></table></div>
     </section>
