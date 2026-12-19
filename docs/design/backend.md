@@ -65,7 +65,7 @@ python scripts/backend/start.py --gateway
 {"code":0,"message":"OK","data":{"policyId":"20","status":"ACTIVE","premiumAmount":"20.00","currency":"CNY"}}
 ```
 
-在 `GET /api/policies?status=ACTIVE` 查看列表，`GET /api/policies/{policyId}` 核对 `termsSnapshot`。旅客详情按保单号和本人旅客号查询，保险管理员详情按唯一保单号直接查询。同一旅客同一航班换请求号再次购买返回 409。用 `POST /api/policy-questions` 提交 `{"policyId":"20","question":"晚到两小时能赔多少？"}`。正式业务后端核对本人保单，提供签发版本及航班事实，再调用同一 Java 进程内的 `PolicyQuestionService`。按[问答指南](../../scripts/policy/README.md)在业务进程配置 Qdrant、Embedding 和可选模型环境变量。问答兼容接口仅供单独验收工具使用，业务接口不依赖 18084 端口。检索服务未配置或不可用时返回 503，保单查询与清算独立运行。
+在 `GET /api/policies?status=ACTIVE` 查看列表，`GET /api/policies/{policyId}` 核对 `termsSnapshot`。旅客详情按保单号和本人旅客号查询，保险管理员详情按唯一保单号直接查询。同一旅客同一航班换请求号再次购买返回 409。用 `POST /api/policy-questions` 提交 `{"policyId":"20","question":"晚到两小时能赔多少？"}`。正式业务后端核对本人保单，提供签发版本及航班事实，再调用同一 Java 进程内的 `PolicyQuestionService`。按[问答指南](../../scripts/policy/README.md)在业务进程配置 Qdrant、Embedding 和可选模型环境变量。问答兼容接口仅供独立 `rag-acceptance` 验收进程使用，必须显式启用并绑定本机回环地址，在业务 profile 下禁止注册。业务接口不依赖 18084 端口。检索服务未配置或不可用时返回 503，保单查询与清算独立运行。
 
 ### 3.3 运控事件触发按单理赔
 

@@ -209,7 +209,8 @@ def rag():
         raise RuntimeError('请先配置 Qdrant 与 Embedding 并发布条款。详见 scripts/policy/README.md')
     # 兼容脚本的 /ask 入口：与主应用同一套 Java 问答实现，只在本地回环提供该接口。
     return process([java_bin(),'-Xmx192m','-jar',str(jar_path()),'--server.port=18084',
-        '--server.address=127.0.0.1','--policy.rag.ask-api=true','--spring.main.banner-mode=off',
+        '--server.address=127.0.0.1','--spring.profiles.active=rag-acceptance',
+        '--policy.rag.ask-api=true','--spring.main.banner-mode=off',
         '--logging.level.root=WARN'],rag_env(),18084,'/health','rag.log')
 
 

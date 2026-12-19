@@ -97,7 +97,7 @@ java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main
 # 单元测试，无需数据库、模型或向量库
 python -m unittest discover -s scripts/policy -p "test_*.py"
 Push-Location backend
-.\mvnw.cmd -Dtest=PolicyRagTest test
+.\mvnw.cmd "-Dtest=PolicyRagTest,PolicyRagAskControllerTest" test
 Pop-Location
 Push-Location frontend
 npm.cmd install --no-save --ignore-scripts playwright-core@1.66.0
@@ -109,7 +109,9 @@ python scripts/policy/rag_verify.py --output rag-check.json
 java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=benchmark --policy.rag.output=retrieval-results.json
 ```
 
-前端测试需先构建页面。默认使用 Edge，也可通过 `CHROME_PATH` 指定浏览器。问答回归与对比实验都会用同一 JAR 在独立的 18084 进程内启动兼容 `/ask` 接口，运行前结束当前预览进程。对比实验每种方法各预热 1 次，24 个问题轮换顺序执行 3 轮，共 216 次检索，关闭重排和生成。模型计费按所配置的服务执行。
+前端测试需先构建页面。默认使用 Edge，也可通过 `CHROME_PATH` 指定浏览器。问答回归使用同一 JAR 在独立的 18084 进程内启动兼容 `/ask` 接口，运行前结束当前预览进程。检索对比实验通过非 Web 命令行直接执行，每种方法各预热 1 次，24 个问题轮换顺序执行 3 轮，共 216 次检索，关闭重排和生成。模型计费按所配置的服务执行。
+
+兼容接口仅在独立的 `rag-acceptance` profile 下注册，且需要显式设置 `--policy.rag.ask-api=true --server.address=127.0.0.1`（也支持 IPv6 回环地址）。验收脚本会自动设置。未指定监听地址或绑定非回环地址时，验收进程拒绝启动。业务、投保演示与只读预览 profile 下始终关闭此接口。正式业务通过已鉴权的 `/api/policy-questions` 使用进程内问答，请勿将验收进程接入对外网关。
 
 如需复现 CPU 组，在实验环境配置 Python、numpy、onnxruntime、tokenizers，并将 `E5_BENCH_DIR` 指向包含 `tokenizer.json` 和 `model_qint8_avx512_vnni.onnx` 的 multilingual-e5-small 模型目录。单独运行 `python scripts/policy/rag/e5_bench.py`。此适配器仅用于实验，监听本机 18086。设置如下变量后，在独立的本机 Qdrant 测试集合中按 3.2 发布。回环接口允许 HTTP。使用无认证的本地服务时清除对应的云端密钥，避免混用。
 
