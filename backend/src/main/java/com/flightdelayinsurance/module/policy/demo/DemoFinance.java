@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import static com.flightdelayinsurance.module.policy.service.PolicyRule.conflict;
 
 @Component
-@Profile("policy-demo")
+@Profile("!business & policy-demo")
 public class DemoFinance implements PremiumPort {
     private final JdbcTemplate db;
     public DemoFinance(JdbcTemplate db) { this.db=db; }

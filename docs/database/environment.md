@@ -1,5 +1,8 @@
 # 团队远端 MySQL 环境
 
+启用 business 配置时按[第二阶段部署说明](../design/backend.md)在现有结构上增加账号、会话、运控计划、任务、快照和分析视图。共享开发库新增 DDL 需协调后部署。
+
+
 2026-12-17 用开发账户经 TLS 连接，SELECT VERSION() 返回 8.4.13，SELECT 1 返回 1。数据库字符集 utf8mb4，排序规则 utf8mb4_0900_ai_ci，业务表按脚本使用区分大小写的规则。实测 buffer pool 384 MiB、GTID ON、binlog ON、ROW。[验证范围](../sql-evidence/settlement.md)
 
 ## 连接与复现

@@ -6,14 +6,15 @@ import java.time.LocalDateTime;
 
 @Mapper
 public interface PolicyMapper {
-    String PRODUCT = """
-        SELECT CAST(product_id AS CHAR) productId, CAST(reserve_id AS CHAR) reserveId,
+    String COLUMNS = """
+        CAST(product_id AS CHAR) productId, CAST(reserve_id AS CHAR) reserveId,
          product_code productCode, product_name productName, terms_version termsVersion,
          CAST(premium_amount AS CHAR) premiumAmount, currency, cutoff_minutes cutoffMinutes,
          delay_threshold_minutes delayThresholdMinutes, CAST(payout_amount AS CHAR) payoutAmount,
          CAST(cancellation_amount AS CHAR) cancellationAmount, coverage_hours coverageHours,
-         exclusion_text exclusionText, status FROM insurance_product
+         exclusion_text exclusionText, status
         """;
+    String PRODUCT="SELECT "+COLUMNS+" FROM insurance_product ";
     @Select(PRODUCT+" WHERE product_id=#{id} FOR SHARE")
     Map<String,Object> product(long id);
 
@@ -24,12 +25,12 @@ public interface PolicyMapper {
         SELECT s.status AS flightStatus, s.arrival_delay_minutes AS arrivalDelayMinutes,
             DATE_FORMAT(i.scheduled_departure_local,'%Y-%m-%dT%H:%i:%s.%f') AS departureLocal,
             a.time_zone AS timeZone,
-            DATE_FORMAT(CASE WHEN s.status='ARRIVED' THEN s.actual_arrival_at_utc
-                ELSE l.occurred_at END,'%Y-%m-%dT%H:%i:%s.%fZ') AS occurredAt
+            DATE_FORMAT(COALESCE((SELECT h.occurred_at FROM flight_operation_log h
+                WHERE h.flight_id=s.flight_id AND h.status IN ('ARRIVED','CANCELLED','DIVERTED')
+                ORDER BY h.version LIMIT 1),s.actual_arrival_at_utc),'%Y-%m-%dT%H:%i:%s.%fZ') AS occurredAt
         FROM flight_identity i JOIN flight_schedule s
             ON s.flight_date=i.flight_date AND s.flight_id=i.flight_id AND s.data_source=i.data_source
         JOIN airport a ON a.airport_id=i.origin_airport_id
-        LEFT JOIN flight_operation_log l ON l.flight_id=s.flight_id AND l.version=s.version AND l.status=s.status
         WHERE i.flight_id=#{id} AND i.data_source='SIMULATED'
         """)
     Map<String,Object> questionFlight(long id);
@@ -100,7 +101,9 @@ public interface PolicyMapper {
     int activate(long pid,LocalDateTime cutoff);
 
     String FILTER = """
-        FROM insurance_policy WHERE passenger_id=#{uid}
+        FROM insurance_policy WHERE 1=1
+        <if test="uid != null"> AND passenger_id=#{uid} </if>
+        <if test="status != null"> AND status=#{status} </if>
         <if test="start != null"> AND created_at &gt;= #{start} </if>
         <if test="end != null"> AND created_at &lt; #{end} </if>
         """;

@@ -1,5 +1,8 @@
 # 数据库脚本
 
+第二阶段在五组现有结构后执行 [backend.sql](schema/backend.sql) 与 [analytics.sql](schema/analytics.sql)。[模拟种子](seed/backend-isolated.sql)仅限空隔离库。部署前阅读[后端说明](../docs/design/backend.md)。
+
+
 本目录统一存放项目的 MySQL 脚本，所有表结构与约束均以各模块共同确认的 ER 设计为准。
 
 ## 建议目录结构

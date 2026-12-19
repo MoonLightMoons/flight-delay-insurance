@@ -16,7 +16,7 @@ import java.util.Map;
 
 /** 团队库只提供公共航班。此配置不注册演示旅客、资金适配器和签发接口。 */
 @Controller
-@Profile("policy-preview")
+@Profile("!business & policy-preview")
 public class FlightPreviewController {
     private final JdbcTemplate db;
 
