@@ -76,6 +76,18 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 
 以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。`sync` 只输出统计 JSON，不监听 Web 端口。
 
+首次接入团队集合时先初始化并核对结构。`init` 幂等创建集合（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`）和五个关键字索引、一个整数索引；集合已存在时只补缺失索引，并在模型维度与集合不一致时报错，不做破坏性重建。`status` 输出集合是否存在、向量维度、片段数、索引是否齐全，`verify` 还会跑四条固定检索，任一为空即非零退出。
+
+```powershell
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=init
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=status
+java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=verify
+```
+
+`init` 只使用只读密钥检查，创建与写入需要 `POLICY_QDRANT_WRITE_KEY`。集合不存在且未配置写密钥时会停止，不会降级到公开集合。`init`、`sync`、`verify` 缺配置时会直接列出缺少的键名。
+
+`verify` 会输出每条命中的 `similarity` 与 `lexical`，换用真实向量模型后先看这两列再定阈值：`POLICY_RAG_MIN_SIMILARITY`（缺省 0.78）是单条证据的准入门槛，`POLICY_RAG_STRONG_SIMILARITY`（缺省 0.90）是无主题命中时仍需强证据的门槛，两者都只读环境变量，改完重启即可，不必重新编译。`status` 会回显当前阈值与 `missingConfig` 清单。
+
 ```powershell
 java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync
 $env:POLICY_QDRANT_WRITE_KEY = Read-PolicySecret '本集合发布密钥'
@@ -123,6 +135,25 @@ $env:POLICY_EMBEDDING_DOCUMENT_PREFIX = 'passage: '
 $env:POLICY_QDRANT_URL = 'http://127.0.0.1:6333'
 $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 ```
+
+### 3.4　精算分析 Agent
+
+自然语言入口 `POST /api/analytics/agent/queries` 只在 `business` 配置注册，默认仅保险公司管理员可调用。模型只拿到六个只读工具的 JSON Schema，参数由服务端收敛后交给固定 SQL 模板，单次最多 3 次工具调用、2 个并发；最终回答中的数字必须能在工具结果中找到，否则替换为服务端摘要；结算类结果若模型没写“模拟资金流水”，由服务端补一句固定披露。
+
+```powershell
+$env:AGENT_LLM_BASE_URL = 'https://<对话服务>/v1'
+$env:AGENT_LLM_MODEL = '<对话模型>'
+$env:AGENT_LLM_API_KEY = Read-PolicySecret '分析模型密钥'
+# 可选：超时毫秒、单次工具调用上限（1 至 5）、温度、可访问角色（ADMIN / OPS）
+$env:AGENT_LLM_TIMEOUT_MS = '20000'
+$env:AGENT_MAX_TOOL_CALLS = '3'
+$env:AGENT_LLM_TEMPERATURE = '0'
+$env:AGENT_ROLES = 'ADMIN'
+```
+
+工具模板要在真实从库上确认列名与单位，配置 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD` 后执行 `.\mvnw.cmd -Dtest=AnalyticsToolsIT test`，它会按最近一周跑完六个模板并打印行数、水位与告警；未配置数据库时该用例自动跳过。
+
+未配置或从库未就绪时接口返回 503，前端自动回退到 `POST /api/analytics/agent/tools` 的手动工具选择。启动日志会打印“条款检索就绪”或“条款检索未就绪”，也可用 `GET /api/policy-questions/status`（管理员）随时核对集合、维度、片段与模型配置；加 `?refresh=true` 跳过 60 秒缓存。
 
 ## 4　共享库小样本投保
 
