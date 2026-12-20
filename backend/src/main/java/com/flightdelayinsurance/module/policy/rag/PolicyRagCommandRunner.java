@@ -107,23 +107,48 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
         report.put("vectorSize", info.size());
         report.put("pointsCount", info.points());
         boolean ok = info.exists() && info.size() != null;
-        if (info.exists() && info.size() != null) {
-            int dimension = PolicyRagCollection.probeDimension(cfg);
-            report.put("embeddingDimension", dimension);
-            report.put("dimensionMatches", dimension == info.size());
-            ok &= dimension == info.size();
+        if (info.exists()) {
+            report.put("distance", info.distance());
+            report.put("sparseVector", info.sparse());
+            ArrayNode indexes = report.putArray("payloadIndexes");
+            new ArrayList<>(info.indexes()).stream().sorted().forEach(indexes::add);
+            boolean distanceOk = PolicyRagCollection.DISTANCE.equals(info.distance());
+            boolean sparseOk = PolicyRagCollection.SPARSE_MODIFIER.equals(info.sparse());
+            boolean indexesOk = info.indexes().containsAll(PolicyRagCollection.KEYWORD_FIELDS)
+                    && info.indexes().containsAll(PolicyRagCollection.INTEGER_FIELDS);
+            report.put("distanceOk", distanceOk);
+            report.put("sparseOk", sparseOk);
+            report.put("indexesComplete", indexesOk);
+            ok &= distanceOk && sparseOk && indexesOk;
+            if (info.size() != null) {
+                int dimension = PolicyRagCollection.probeDimension(cfg);
+                report.put("embeddingDimension", dimension);
+                report.put("dimensionMatches", dimension == info.size());
+                ok &= dimension == info.size();
+            }
+            // 指纹覆盖 Embedding 模型、查询与文档前缀，模型换掉后旧集合必须重新发布。
+            String stored = PolicyRagCollection.sampleProfile(cfg);
+            boolean fingerprintOk = cfg.fingerprint().equals(stored);
+            report.put("expectedFingerprint", cfg.fingerprint());
+            report.put("collectionFingerprint", stored);
+            report.put("fingerprintMatches", fingerprintOk);
+            ok &= fingerprintOk;
         }
         ArrayNode cases = report.putArray("cases");
+        // 每条用例都声明必须命中的条款 id，避免“有召回但命中了错误条款”也算通过。
         String[][] smoke = {
-                {"到达延误多少分钟可以赔付", "sim"},
-                {"取消和延误能叠加吗", "sim"},
-                {"最晚什么时候能投保", "sim"},
-                {"中国规定和标准版延误门槛有何不同", "mixed"}
+                {"到达延误多少分钟可以赔付", "sim", "STD-1.0-3"},
+                {"取消和延误能叠加吗", "sim", "STD-1.0-4"},
+                {"最晚什么时候能投保", "sim", "STD-1.0-2"},
+                {"中国规定和标准版延误门槛有何不同", "mixed", "CN-03", "STD-1.0-3"}
         };
         for (String[] item : smoke) {
             ObjectNode row = cases.addObject();
             row.put("question", item[0]);
             row.put("scope", item[1]);
+            List<String> expected = List.of(item).subList(2, item.length);
+            ArrayNode expectedNode = row.putArray("expected");
+            expected.forEach(expectedNode::add);
             long start = System.nanoTime();
             try {
                 List<PolicyRagRow> hits = search.search(item[0], product, item[1], cfg, "hybrid", 3);
@@ -137,9 +162,10 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
                 hits.forEach(hit -> similarity.add(round(hit.similarity())));
                 ArrayNode lexical = row.putArray("lexical");
                 hits.forEach(hit -> lexical.add(round(hit.lexical())));
-                boolean pass = !hits.isEmpty();
+                List<String> hitIds = hits.stream().map(hit -> hit.entry().id()).toList();
+                boolean pass = !hits.isEmpty() && hitIds.containsAll(expected);
                 if ("mixed".equals(item[1]))
-                    pass = hits.stream().anyMatch(hit -> "PUBLIC".equals(hit.entry().kind()))
+                    pass = pass && hits.stream().anyMatch(hit -> "PUBLIC".equals(hit.entry().kind()))
                             && hits.stream().anyMatch(hit -> "SIM".equals(hit.entry().kind()));
                 row.put("pass", pass);
                 ok &= pass;

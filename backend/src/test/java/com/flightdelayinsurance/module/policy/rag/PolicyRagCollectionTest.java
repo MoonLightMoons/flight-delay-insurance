@@ -50,6 +50,7 @@ class PolicyRagCollectionTest {
         assertTrue(info.exists());
         assertEquals(1024, info.size().intValue());
         assertEquals("Cosine", info.distance());
+        assertEquals("idf", info.sparse());
         assertEquals(25L, info.points().longValue());
         assertEquals("green", info.status());
         assertEquals(Set.of("kind", "productCode", "part"), info.indexes());
@@ -60,6 +61,35 @@ class PolicyRagCollectionTest {
         PolicyRagCollection.Info info = PolicyRagCollection.parse(null);
         assertFalse(info.exists());
         assertNull(info.size());
+        assertNull(info.sparse());
         assertTrue(info.indexes().isEmpty());
+    }
+
+    @Test
+    void compatibilityRequiresCosineDistanceAndIdfSparseVector() throws Exception {
+        PolicyRagCollection.requireCompatible(info("Cosine", "idf"));
+        assertThrows(PolicyRagException.class, () -> PolicyRagCollection.requireCompatible(info("Dot", "idf")));
+        assertThrows(PolicyRagException.class, () -> PolicyRagCollection.requireCompatible(info("Cosine", null)));
+        assertThrows(PolicyRagException.class, () -> PolicyRagCollection.requireCompatible(info("Cosine", "none")));
+    }
+
+    @Test
+    void readinessRequiresStructureDimensionAndFingerprint() {
+        PolicyRagCollection.Info info = info("Cosine", "idf", 1024, 25L);
+        assertTrue(PolicyRagCollection.ready(info, 1024, "abc", "abc"));
+        assertFalse(PolicyRagCollection.ready(info, 768, "abc", "abc"));
+        assertFalse(PolicyRagCollection.ready(info, 1024, "abc", "def"));
+        assertFalse(PolicyRagCollection.ready(info("Dot", "idf", 1024, 25L), 1024, "abc", "abc"));
+        assertFalse(PolicyRagCollection.ready(info("Cosine", null, 1024, 25L), 1024, "abc", "abc"));
+        assertFalse(PolicyRagCollection.ready(info("Cosine", "idf", 1024, 0L), 1024, "abc", "abc"));
+    }
+
+    private static PolicyRagCollection.Info info(String distance, String sparse) {
+        return info(distance, sparse, 1024, 25L);
+    }
+
+    private static PolicyRagCollection.Info info(String distance, String sparse, Integer size, Long points) {
+        return new PolicyRagCollection.Info(true, size, distance, sparse, points, "green",
+                Set.of("kind", "productCode", "version", "profile", "source", "part"));
     }
 }
