@@ -23,6 +23,14 @@ analytics:
   url: ${ANALYTICS_DB_URL:}
   username: ${ANALYTICS_DB_USERNAME:}
   password: ${ANALYTICS_DB_PASSWORD:}
+analytics-agent:
+  base: ${AGENT_LLM_BASE_URL:}
+  key: ${AGENT_LLM_API_KEY:}
+  model: ${AGENT_LLM_MODEL:}
+  timeout-ms: ${AGENT_LLM_TIMEOUT_MS:20000}
+  max-tool-calls: ${AGENT_MAX_TOOL_CALLS:3}
+  temperature: ${AGENT_LLM_TEMPERATURE:0}
+  roles: ${AGENT_ROLES:ADMIN}
 backend:
   compensate: ${BACKEND_COMPENSATE:false}
   heartbeat: ${BACKEND_HEARTBEAT:auto}

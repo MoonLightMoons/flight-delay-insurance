@@ -47,6 +47,11 @@ public class PolicyQuestionService {
         return settings.configured();
     }
 
+    /** 供状态自检复用同一份已校验的配置，避免重复解析环境变量。 */
+    PolicyRagSettings settings() {
+        return settings;
+    }
+
     public boolean chatConfigured() {
         return settings.chat() != null && PolicyRagUtil.has(settings.chat().base())
                 && PolicyRagUtil.has(settings.chat().model());

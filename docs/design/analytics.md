@@ -5,7 +5,7 @@
 - 公共数据契约：[common.md](common.md)
 - 数据来源：BTS On-Time Reporting Carrier On-Time Performance，字段定义见 [BTS 官方数据字典](https://www.transtats.bts.gov/Fields.asp?gnoyr_VQ=FGJ)。测试保单、赔付以及计划航班属于项目模拟数据。
 
-本模块负责航班检索、历史风险指标、精算报表、自然语言分析及图表展示。历史指标将作为投保页风险提示的事实来源。以下接口、工具和 SQL 模板均为待实现设计，样本结果为人工计算。
+本模块负责航班检索、历史风险指标、精算报表、自然语言分析及图表展示。历史指标将作为投保页风险提示的事实来源。以下接口、工具和 SQL 模板均已按本节实现，样本结果为人工计算。
 
 ## 1. 数据粒度与统计口径
 
@@ -225,7 +225,11 @@ flowchart TD
 - 在模板注册阶段进行 SQL 静态解析，检查单条只读 SELECT、允许的表/视图、列、连接及函数；拒绝写入、DDL、多语句、锁定读取、调用存储过程和文件读写。执行前校验模板标识、参数、日期、行数、权限与数据源；执行账号仅授予公共航班投影、归因、基础资料和必要的聚合结算视图 SELECT 权限。具体授权视图例如 `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_settlement_daily`（仅按日币种聚合），由航班运控与数据库负责人落地并确认。
 - 从库 Agent 账号与普通业务账号隔离，使用专用数据源独立连接池；服务端最大返回 100 行、SQL 执行时间 5 秒、单次 Agent 请求最多 3 次工具调用、总体请求 30 秒、分析账号并发初值 2（后续压测调优）。SQL 侧设置 LIMIT（允许多取一行判断是否截断，实际回传最多 100 行）与 MySQL SELECT 执行时限，JDBC 设置 query timeout/max rows，超时应取消执行并回收连接。对无法在限定时间完成的长区间查询提示缩小范围或使用预聚合报表。
 - 读取从库数据水位，复制不可用/过度滞后（初值 60 秒，待联审确认）或权限失败时返回错误，查询不回退主库。工具输出按列类型序列化，披露样本数、覆盖、时间范围和口径版本。日志记录查询 ID、模板名、经过脱敏的参数、执行时长、行数、数据源及失败原因；不记录密钥或旅客隐私。
-- 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；模型答案必须引用工具结果中的字段与数值，后端返回原始类型化结果以便核验。模型生成内容作为解释文本显示，图表数值由后端直接从查询结果生成。
+- 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；后端返回原始类型化结果，图表数值由后端直接从查询结果生成。
+- 统计数值全部由服务端生成：`AgentFacts.conclusions` 按固定模板输出比例（`81.3%`）、班次（`1,234 班`）、延误分钟（`18.8 分钟`）与金额（`1,234.50 元`），响应中的 `facts` 直接来自这份结果。模型的分析文字原样保留在 `answer`，不做事后数字剔除或正则核验；它与 `facts` 并列展示，前端明确标注“AI 分析仅供参考，具体数据以数据库统计结果为准”。
+- 放弃自然语言数值核验：不解析模型文本里的数字、不做指标与数值配对、不按分句删除数字。约束改由 System Prompt 承担——只能依据工具数据引用真实数值、可做派生比较、禁止编造与无依据的因果归因——配合受控工具调用、参数校验、服务端统计结果、响应结构校验与异常降级。理由是这套正则式核验维护成本高，且会破坏回答的语义完整性。
+- 自检口径：数据可信性由数据库与后端负责，解释由模型负责，避免在后端重复实现一套自然语言理解系统。
+- 无有效结果时禁止模型输出统计结论，按三类分别处理：参数不明确（`AMBIGUOUS`）返回澄清提示；查询执行成功但无匹配行返回“没有匹配记录”提示，均不带任何数字；全部工具都是查询服务异常（`SERVICE`）时返回 503，由前端回退受控统计接口。
 
 ### 4.4 工具结果及图表输出
 
@@ -234,12 +238,35 @@ flowchart TD
 | 字段 | 结构 |
 | --- | --- |
 | `status` | COMPLETED / NEED_CLARIFICATION |
-| `answer` | 基于结果生成的纯文本解读或明确的澄清问题 |
+| `answer` | 模型的自然语言分析，原样返回；澄清场景为澄清问题；模型未给出内容则为空并记 warning |
+| `facts` | 服务端按固定模板计算的指标事实数组，模型不可改写 |
 | `results` | 工具结果数组，包含统计条件、数据水位、列及原始数值 |
 | `chart` | 受控 chartSpec 对象或 null |
 | `warnings` | 低样本、缺失覆盖、时效、截断等说明 |
 
+前端把 `facts` 渲染为“数据库统计结果”，把 `answer` 渲染为“AI 分析”并附固定免责句“AI 分析仅供参考，具体数据以数据库统计结果为准。”，两类内容视觉上分开。
+
 chartSpec 由服务端根据查询结果构建，限定 BAR、LINE、PIE、TABLE；字段包括 title、categoryKey、valueKey、unit、labels、values、sourceQueryId。Vue 端建议使用 ECharts（下一阶段引入依赖）将这些固定字段映射到柱状/折线/饼图选项；始终保留数据表和查询口径。航班类百分比 values 维持 0–1（结算赔付比可能 >1），轴标签与 tooltip 格式化成百分数；空值保留空白，低样本在 tooltip 或表格中注明。多工具结果分别显示，避免合并不同统计粒度。图表与结果使用相同排序及数据来源，不接受模型生成的脚本、HTML 或任意图表配置。
+
+### 4.5 评审整改与回归验证
+
+针对 PR #7 评审逐条落实：
+
+| 评审项 | 整改 | 回归测试 |
+| --- | --- | --- |
+| P1-1 数值校验只比对数字 | 关键数值改由服务端 `facts` 生成（该轮的模型文本剔除与指标核验已在第三轮按评审建议移除，见下） | `AnalyticsAgentTest.serverFactsCarryIndicatorNamesAndValues` |
+| P1-2 工具失败仍可能输出统计结论 | 无有效结果按参数不明确 / 无匹配数据 / 服务异常分流，不再采用模型数字 | `AnalyticsAgentFlowTest.failedToolNeverLeaksModelStatistics`、`emptyResultExplainsWithoutAnyNumbers`、`allToolFailuresSurfaceAsUnavailable` |
+| P2-3 Qdrant 就绪检查不完整 | 校验距离类型 Cosine、稀疏向量 idf、payload 索引、模型指纹与预期条款命中 | `PolicyRagCollectionTest.compatibilityRequiresCosineDistanceAndIdfSparseVector`、`readinessRequiresStructureDimensionAndCompleteChunks` |
+| P2-4 结算币种参数不一致 | `currency` 改为必填且仅接受 CNY，集成测试同步传参 | `AnalyticsAgentTest.settlementToolRequiresCurrencyUpfront` |
+| P2-5 前端手动选工具失效 | 显式选择工具直连受控接口，自动模式才交给模型，502/503/504 降级 | `vue-tsc --noEmit && vite build` |
+| 复审 P1 数值核验仍不严 | 服务端出数、模型只做定性解释，比例/班次/分钟/金额统一由服务端格式化 | `AnalyticsAgentTest.serverFactsCoverCountsAmountsAndMinutes`、`AnalyticsAgentFlowTest.runsToolCallAndReturnsModelAnalysisBesideServerFacts` |
+| 复审 P2 就绪检查单点抽样 | 全量 scroll 当前指纹片段，按条款清单逐条核对 ID、摘要与数量，并统计旧指纹残留与多余片段 | `PolicyRagCollectionTest.chunkComparisonFlagsMissingDigestDriftAndUnexpected`、`chunkComparisonRejectsMixedFingerprintsEvenWhenCountMatches` |
+| 三轮 P1 自然语言核验过度设计 | 删除 `qualitative` / `metricsMatch` / `grounded` 等正则式校验与 `analysis` 字段，改由 System Prompt 约束 + 前端区分“数据库统计结果 / AI 分析”并加免责句 | `AnalyticsAgentFlowTest.runsToolCallAndReturnsModelAnalysisBesideServerFacts`、`modelAnalysisIsKeptWhileFactsStayAuthoritative`、`emptyModelAnalysisKeepsFactsAndWarns`、`AnalyticsAgentTest.cashAnswerAlwaysCarriesSimulatedNotice`、`vue-tsc --noEmit && vite build` |
+| 三轮 P2 增量 sync 残留 | 删除 `PolicyRagSync`，改为全量重建：写入暂存集合 → 校验 → 别名原子切换，失败保留线上集合；只清理本次创建的暂存集合，不误删并发重建的同名集合 | `PolicyRagRebuildTest.rebuildWritesStagingThenSwitchesAliasAndKeepsPrevious`、`failedVerificationKeepsLiveCollectionAndDropsStaging`、`dryRunOnlyPlansStagingWithoutTouchingQdrant`、`legacyPhysicalCollectionRequiresSeparateAlias`、`lostResponseAfterSwapKeepsBothCollections`、`rejectedSwapKeepsPreviousAndCandidate`、`createConflictDoesNotDeleteCollectionOwnedByAnotherRun` |
+
+原提交 `1c124b2` 的作者验证记录：后端 `87` 个测试全绿（本轮删除 7 个正则核验用例、新增 6 个 rebuild 用例），前端类型检查与构建通过。真实 Qdrant（1.x，本机容器）上实测 `rebuild` 全流程：首次重建创建暂存集合并建立别名（`activeCollection=s103_e2e__20261220t112552`，25 个片段、`chunksComplete=true`），换 Embedding 模型名后再重建完成别名原子切换且旧集合保留（`previousCollection=s103_e2e__20261220t112552`），`status` 返回 `ready=true`。团队从库、真实 Embedding / 生成模型的联调结果待单独补充。
+
+整合验证（基于 `1c124b2`）：后端 `clean verify` 通过 93 项，其中 12 项重建测试使用本机 HTTP 模拟服务，覆盖创建重名、旧物理集合保护、别名切换被拒、切换后返回 504 和并发修改等场景。前端类型检查与生产构建通过。本轮未复测真实 Qdrant、团队从库及模型服务。
 
 ## 5. 样本手工验证与 Agent 演练
 
