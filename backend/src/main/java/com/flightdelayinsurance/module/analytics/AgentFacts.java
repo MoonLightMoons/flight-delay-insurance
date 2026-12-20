@@ -13,9 +13,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 服务端确定性事实：把结构化查询结果整理成「分组 + 指标 + 数值」的结论，并据此对模型回答做指标级核验。
- * 模型只负责解释，比例数字必须与所声明指标（必要时叠加所提到的分组）的真实取值一致，
- * 避免把准点率与延误率互换后仍通过校验。
+ * 服务端确定性事实：所有关键统计数值都由这里按固定模板生成，模型只负责定性解释。
+ * 同时保留指标级核验作为兜底：回答里的比例数字必须与所声明指标（必要时叠加最近的分组）的真实取值一致，
+ * 百分数只接受放大 100 后的写法，避免把 80% 写成 0.8%、也避免跨分组或跨指标互换后仍通过校验。
  */
 final class AgentFacts {
     private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
@@ -35,6 +35,10 @@ final class AgentFacts {
     private AgentFacts() {
     }
 
+    /** 模型只做定性解释后的结果；dropped 表示原文含统计数字，相关句子已被剔除。 */
+    record Narrative(String text, boolean dropped) {
+    }
+
     /** 去掉千分位与全角百分号，“1,234 班”“42.1％”应参与同一套核验。 */
     static String normalize(String text) {
         if (text == null) return "";
@@ -46,7 +50,7 @@ final class AgentFacts {
         return data.get("rowCount") instanceof Number number && number.intValue() > 0;
     }
 
-    /** 服务端生成的结论：只包含查询结果里真实存在的指标，可直接展示或作为回退答案。 */
+    /** 服务端生成的结论：比例、班次、分钟与金额都按固定单位输出，可直接展示或作为回答主体。 */
     static List<String> conclusions(List<Map<String, Object>> results, int maxRows) {
         if (results.isEmpty()) return List.of();
         Map<String, Object> data = results.getLast();
@@ -61,13 +65,21 @@ final class AgentFacts {
             Map<String, Object> row = rows.get(i);
             List<String> metrics = new ArrayList<>();
             for (Map.Entry<String, Object> entry : row.entrySet()) {
-                if (!(entry.getValue() instanceof Number number)) continue;
                 String key = entry.getKey();
-                double value = number.doubleValue();
-                if (!Double.isFinite(value)) continue;
-                if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share"))
-                    metrics.add(name(labels, key) + " " + percent(value));
-                else if (COUNT_KEYS.contains(key)) metrics.add(name(labels, key) + " " + count(number.longValue()) + " 班");
+                String label = name(labels, key);
+                if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share")) {
+                    Double ratio = decimal(entry.getValue());
+                    if (ratio != null) metrics.add(label + " " + percent(ratio));
+                } else if (COUNT_KEYS.contains(key)) {
+                    if (entry.getValue() instanceof Number number)
+                        metrics.add(label + " " + count(number.longValue()) + " 班");
+                } else if (key.endsWith("Minutes")) {
+                    Double minutes = decimal(entry.getValue());
+                    if (minutes != null) metrics.add(label + " " + decimalText(minutes) + " 分钟");
+                } else if (key.endsWith("Amount")) {
+                    Double amount = decimal(entry.getValue());
+                    if (amount != null) metrics.add(label + " " + money(amount));
+                }
             }
             if (metrics.isEmpty()) continue;
             String category = category(row);
@@ -79,52 +91,97 @@ final class AgentFacts {
     }
 
     /**
-     * 指标级核验：回答中每个「比例指标 + 数字」都必须对应该指标的真实取值；
-     * 句子里唯一出现的分组标签会把校验范围收窄到该行，防止跨分组张冠李戴。
+     * 模型回答只保留定性解释：含统计数字的分句一律剔除，数值一律由服务端事实给出，
+     * 从源头消除百分比单位错误与跨分组取值互换的可能。
+     */
+    static Narrative qualitative(String answer) {
+        if (answer == null || answer.isBlank()) return new Narrative("", false);
+        StringBuilder text = new StringBuilder();
+        boolean dropped = false;
+        for (String sentence : answer.split("(?<=[。！？；;\n])")) {
+            String clean = sentence.strip();
+            if (clean.isEmpty()) continue;
+            List<String> kept = new ArrayList<>();
+            for (String clause : clean.split("(?<=[，,、])")) {
+                String piece = clause.strip();
+                if (piece.isEmpty()) continue;
+                if (NUMBER.matcher(normalize(piece)).find()) {
+                    dropped = true;
+                    continue;
+                }
+                kept.add(piece);
+            }
+            if (kept.isEmpty()) continue;
+            String merged = String.join("", kept).strip();
+            if (merged.endsWith("，") || merged.endsWith("、") || merged.endsWith(","))
+                merged = merged.substring(0, merged.length() - 1) + "。";
+            text.append(merged);
+        }
+        String out = text.toString().strip();
+        if (!out.isEmpty() && !out.matches(".*[。！？.!?]$")) out = out + "。";
+        return new Narrative(out, dropped);
+    }
+
+    /**
+     * 指标级核验（兜底）：回答中每个「比例指标 + 数字」都必须对应该指标的真实取值；
+     * 数字就近绑定分组标签，跨分组或跨指标互换都会被拦下。
      */
     static boolean metricsMatch(String answer, List<Map<String, Object>> results) {
         if (answer == null || answer.isBlank() || results.isEmpty()) return true;
         Map<String, Map<String, Object>> rows = rowsByCategory(results);
         for (String sentence : normalize(answer).split("[。；;\n]")) {
             if (sentence.isBlank()) continue;
-            Set<String> mentioned = new LinkedHashSet<>();
-            for (String label : rows.keySet()) if (sentence.contains(label)) mentioned.add(label);
-            Map<String, Object> row = mentioned.size() == 1 ? rows.get(mentioned.iterator().next()) : null;
             List<Claim> claims = claims(sentence);
             if (claims.isEmpty()) continue;
+            List<Mention> mentions = mentions(sentence, rows);
+            List<Token> tokens = tokens(sentence);
             // 多指标并列时按出现顺序配对：“准点率 80%、延误率 20%”与“分别为 80% 和 20%”都适用。
-            List<String> listed = numbers(sentence.substring(claims.getFirst().end()));
+            List<Token> listed = tokens.stream().filter(token -> token.start() >= claims.getLast().end()).toList();
             if (claims.size() > 1 && listed.size() >= claims.size()) {
                 for (int i = 0; i < claims.size(); i++)
-                    if (!accept(claims.get(i).key(), listed.get(i), row, results)) return false;
+                    if (!accept(claims.get(i), listed.get(i), mentions, results)) return false;
                 continue;
             }
             for (Claim claim : claims) {
-                int from = claim.end();
-                Matcher matcher = NUMBER.matcher(sentence.substring(from, Math.min(sentence.length(), from + CLAIM_WINDOW)));
-                if (!matcher.find()) continue;
-                if (!accept(claim.key(), matcher.group(), row, results)) return false;
+                Token token = tokens.stream()
+                        .filter(candidate -> candidate.start() >= claim.end()
+                                && candidate.start() <= claim.end() + CLAIM_WINDOW)
+                        .findFirst().orElse(null);
+                if (token == null) continue;
+                if (!accept(claim, token, mentions, results)) return false;
             }
         }
         return true;
     }
 
-    /** 句子里出现过唯一分组时按该行取值校验，否则退到该指标在全部结果中的取值集合。 */
-    private static boolean accept(String key, String token, Map<String, Object> row,
+    /** 就近分组取值：同一句出现多个分组时，数字只与该指标最近的分组比对。 */
+    private static boolean accept(Claim claim, Token token, List<Mention> mentions,
             List<Map<String, Object>> results) {
-        String value = plain(token);
-        if (row != null && row.get(key) instanceof Number number) return values(number.doubleValue()).contains(value);
-        return metricValues(results, key).contains(value);
+        String value = plain(token.text());
+        Map<String, Object> row = nearest(claim.start(), mentions);
+        if (row != null && row.get(claim.key()) instanceof Number number)
+            return values(number.doubleValue(), token.percent()).contains(value);
+        return metricValues(results, claim.key(), token.percent()).contains(value);
     }
 
-    private static List<String> numbers(String text) {
-        List<String> out = new ArrayList<>();
+    private static List<Token> tokens(String text) {
+        List<Token> out = new ArrayList<>();
         Matcher matcher = NUMBER.matcher(text);
-        while (matcher.find()) out.add(matcher.group());
+        while (matcher.find()) {
+            boolean percent = matcher.end() < text.length() && text.charAt(matcher.end()) == '%';
+            out.add(new Token(matcher.start(), matcher.group(), percent));
+        }
         return out;
     }
 
-    private record Claim(int end, String key) {
+    /** 数字在句中的位置与是否紧跟百分号：0.8% 不能再拿原始比例 0.8 过关。 */
+    private record Token(int start, String text, boolean percent) {
+    }
+
+    private record Claim(int start, int end, String key) {
+    }
+
+    private record Mention(int start, int end, Map<String, Object> row) {
     }
 
     private static List<Claim> claims(String sentence) {
@@ -140,24 +197,52 @@ final class AgentFacts {
                 index++;
                 continue;
             }
-            out.add(new Claim(index + matched.length(), RATIO_KEYS.get(matched)));
+            out.add(new Claim(index, index + matched.length(), RATIO_KEYS.get(matched)));
             index += matched.length();
         }
         return out;
     }
 
-    private static Set<String> metricValues(List<Map<String, Object>> results, String key) {
-        Set<String> out = new LinkedHashSet<>();
-        for (Map<String, Object> result : results)
-            for (Map<String, Object> row : rows(result))
-                if (row.get(key) instanceof Number number) out.addAll(values(number.doubleValue()));
+    private static List<Mention> mentions(String sentence, Map<String, Map<String, Object>> rows) {
+        List<Mention> out = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> entry : rows.entrySet()) {
+            String label = entry.getKey();
+            int from = 0;
+            while (true) {
+                int at = sentence.indexOf(label, from);
+                if (at < 0) break;
+                out.add(new Mention(at, at + label.length(), entry.getValue()));
+                from = at + label.length();
+            }
+        }
         return out;
     }
 
-    /** 允许 0 至 2 位小数的百分数写法，以及原始比例写法。 */
-    private static Set<String> values(double value) {
+    private static Map<String, Object> nearest(int position, List<Mention> mentions) {
+        Map<String, Object> best = null;
+        int bestDistance = Integer.MAX_VALUE;
+        for (Mention mention : mentions) {
+            int distance = position >= mention.end() ? position - mention.end() : mention.start() - position;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = mention.row();
+            }
+        }
+        return best;
+    }
+
+    private static Set<String> metricValues(List<Map<String, Object>> results, String key, boolean percent) {
         Set<String> out = new LinkedHashSet<>();
-        out.add(plain(BigDecimal.valueOf(value).toPlainString()));
+        for (Map<String, Object> result : results)
+            for (Map<String, Object> row : rows(result))
+                if (row.get(key) instanceof Number number) out.addAll(values(number.doubleValue(), percent));
+        return out;
+    }
+
+    /** 百分数写法只接受放大 100 后的取值；不带百分号时同时接受原始比例写法。 */
+    private static Set<String> values(double value, boolean percent) {
+        Set<String> out = new LinkedHashSet<>();
+        if (!percent) out.add(plain(BigDecimal.valueOf(value).toPlainString()));
         BigDecimal scaled = BigDecimal.valueOf(value * 100);
         for (int scale = 0; scale <= 2; scale++)
             out.add(plain(scaled.setScale(scale, RoundingMode.HALF_UP).toPlainString()));
@@ -214,13 +299,36 @@ final class AgentFacts {
         return null;
     }
 
+    /** 金额在从库里可能是数值也可能是 DECIMAL 字符串，统一按 double 归一后格式化。 */
+    private static Double decimal(Object value) {
+        double parsed;
+        if (value instanceof Number number) parsed = number.doubleValue();
+        else if (value instanceof String text) {
+            try {
+                parsed = new BigDecimal(text.strip()).doubleValue();
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        } else return null;
+        return Double.isFinite(parsed) ? parsed : null;
+    }
+
     private static String percent(double value) {
         return BigDecimal.valueOf(value * 100).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
                 .toPlainString() + "%";
     }
 
+    private static String decimalText(double value) {
+        return BigDecimal.valueOf(value).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
+                .toPlainString();
+    }
+
     private static String count(long value) {
         return new DecimalFormat("#,##0").format(value);
+    }
+
+    private static String money(double value) {
+        return new DecimalFormat("#,##0.00").format(value) + " 元";
     }
 
     private static String plain(String token) {

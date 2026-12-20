@@ -23,6 +23,7 @@ const causeItems=computed(()=>causes.value?.items||causes.value?.causes||[])
 const reportRows=computed(()=>answer.value?.rows||toolResult.value?.rows||(Array.isArray(answer.value?.data)?answer.value.data as Record<string,unknown>[]:[]))
 const chart=computed(()=>answer.value?.chart)
 const chartSeries=computed(()=>chart.value?.series||[])
+const answerText=computed(()=>{const a=answer.value;if(!a)return '';if(a.status==='NEED_CLARIFICATION')return a.answer||a.clarification||a.message||'需要补充信息';if(a.analysis)return a.analysis;if(a.facts?.length)return '以上数值由服务端按固定模板计算。';return a.answer||a.message||'已返回查询结果'})
 const chartMax=computed(()=>Math.max(...chartSeries.value.map(s=>Math.abs(s.value||0)),1))
 const prompts=['统计不同航司的历史准点率','哪些航线延误率最高？','分析五类延误归因']
 async function load(){
@@ -113,7 +114,7 @@ onMounted(load)
       <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">统计工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
       <p v-if="agentNotice" class="callout tone-yellow" style="margin-bottom:10px">{{ agentNotice }}</p>
       <ul v-if="answer?.facts?.length" class="callout tone-blue" style="margin-bottom:10px"><li v-for="fact in answer.facts" :key="fact">{{ fact }}</li></ul>
-      <div v-if="answer" class="callout"><b>{{ answer.status==='NEED_CLARIFICATION'?'需要补充信息':'分析结果' }}</b><p>{{ answer.answer||answer.message||answer.clarification||'已返回查询结果' }}</p></div>
+      <div v-if="answer" class="callout"><b>{{ answer.status==='NEED_CLARIFICATION'?'需要补充信息':'分析结果' }}</b><p>{{ answerText }}</p></div>
       <div v-if="chartSeries.length" class="panel" style="margin:14px 0">
         <header class="panel-heading"><div><h2>{{ chart?.title||'统计图表' }}</h2><p>{{ chart?.type }} · {{ chart?.note||('数据水位 '+ (answer?.dataAsOf||'—')) }}</p></div><AppIcon name="analytics" :size="22"/></header>
         <div class="bar-list"><div class="bar-line" v-for="(item,i) in chartSeries" :key="i"><span>{{ item.label }}</span><div class="bar-track"><span :class="['tone-blue','tone-green','tone-pink','tone-yellow','tone-purple'][i%5]" :style="{width:chartWidth(item.value)}"></span></div><strong>{{ chartValue(item.value) }}</strong></div></div>

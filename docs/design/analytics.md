@@ -225,10 +225,10 @@ flowchart TD
 - 在模板注册阶段进行 SQL 静态解析，检查单条只读 SELECT、允许的表/视图、列、连接及函数；拒绝写入、DDL、多语句、锁定读取、调用存储过程和文件读写。执行前校验模板标识、参数、日期、行数、权限与数据源；执行账号仅授予公共航班投影、归因、基础资料和必要的聚合结算视图 SELECT 权限。具体授权视图例如 `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_settlement_daily`（仅按日币种聚合），由航班运控与数据库负责人落地并确认。
 - 从库 Agent 账号与普通业务账号隔离，使用专用数据源独立连接池；服务端最大返回 100 行、SQL 执行时间 5 秒、单次 Agent 请求最多 3 次工具调用、总体请求 30 秒、分析账号并发初值 2（后续压测调优）。SQL 侧设置 LIMIT（允许多取一行判断是否截断，实际回传最多 100 行）与 MySQL SELECT 执行时限，JDBC 设置 query timeout/max rows，超时应取消执行并回收连接。对无法在限定时间完成的长区间查询提示缩小范围或使用预聚合报表。
 - 读取从库数据水位，复制不可用/过度滞后（初值 60 秒，待联审确认）或权限失败时返回错误，查询不回退主库。工具输出按列类型序列化，披露样本数、覆盖、时间范围和口径版本。日志记录查询 ID、模板名、经过脱敏的参数、执行时长、行数、数据源及失败原因；不记录密钥或旅客隐私。
-- 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；模型答案必须引用工具结果中的字段与数值，后端返回原始类型化结果以便核验。模型生成内容作为解释文本显示，图表数值由后端直接从查询结果生成。
-- 数值核验分两层：先做数字白名单（回答中的数字必须出现在结果、参数或领域常量中），再做指标级核验（`准点率`、`到达延误率`、`赔付比`、`占比` 等比例指标后面的数字必须与该指标的真实取值一致；句子里出现唯一分组时收窄到该行）。因此“实际准点率 80%、延误率 20%，模型写成准点率 20%、延误率 80%”会被判为不通过并回退服务端摘要。
+- 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；后端返回原始类型化结果，图表数值由后端直接从查询结果生成。
+- 数值全部由服务端生成：`AgentFacts` 按固定模板输出比例（`81.3%`）、班次（`1,234 班`）、延误分钟（`18.8 分钟`）与金额（`1,234.50 元`），响应中的 `facts` 与 `answer` 前段都使用这份结果。模型回答只保留定性解释，含数字的分句由 `AgentFacts.qualitative` 剔除并记入 `warnings`，因此“实际准点率 80%、模型写 0.8%”或“AA/UA 两个航司数值互换”都不会出现在最终回答里。
+- 指标级核验作为兜底保留（`AgentFacts.metricsMatch`）：比例指标后的数字必须与所声明指标的真实取值一致，且紧邻最近的分组标签；百分数只接受放大 100 后的写法，原始比例写法不再通过 `0.8%` 这类单位错误。
 - 无有效结果时禁止模型输出统计结论，按三类分别处理：参数不明确（`AMBIGUOUS`）返回澄清提示；查询执行成功但无匹配行返回“没有匹配记录”提示，均不带任何数字；全部工具都是查询服务异常（`SERVICE`）时返回 503，由前端回退受控统计接口。
-- 关键指标始终由服务端按固定模板生成（响应中的 `facts`），模型只负责解释；模型答案未通过核验时用同一份服务端事实替换。
 
 ### 4.4 工具结果及图表输出
 
@@ -237,8 +237,9 @@ flowchart TD
 | 字段 | 结构 |
 | --- | --- |
 | `status` | COMPLETED / NEED_CLARIFICATION |
-| `answer` | 基于结果生成的纯文本解读或明确的澄清问题 |
+| `answer` | 服务端事实 + 模型定性解释；澄清场景为澄清问题 |
 | `facts` | 服务端按固定模板计算的指标事实数组，模型不可改写 |
+| `analysis` | 剔除全部数字后的模型定性解释，可为空 |
 | `results` | 工具结果数组，包含统计条件、数据水位、列及原始数值 |
 | `chart` | 受控 chartSpec 对象或 null |
 | `warnings` | 低样本、缺失覆盖、时效、截断等说明 |
@@ -251,13 +252,15 @@ chartSpec 由服务端根据查询结果构建，限定 BAR、LINE、PIE、TABLE
 
 | 评审项 | 整改 | 回归测试 |
 | --- | --- | --- |
-| P1-1 数值校验只比对数字 | 增加指标级核验，关键指标改由服务端 `facts` 生成 | `AnalyticsAgentTest.metricsMustMatchDeclaredIndicator`、`serverFactsCarryIndicatorNamesAndValues` |
+| P1-1 数值校验只比对数字 | 关键数值改由服务端 `facts` 生成，模型回答剔除所有数字只留定性解释；指标级核验保留为兜底 | `AnalyticsAgentTest.metricsMustMatchDeclaredIndicator`、`serverFactsCarryIndicatorNamesAndValues` |
 | P1-2 工具失败仍可能输出统计结论 | 无有效结果按参数不明确 / 无匹配数据 / 服务异常分流，不再采用模型数字 | `AnalyticsAgentFlowTest.failedToolNeverLeaksModelStatistics`、`emptyResultExplainsWithoutAnyNumbers`、`allToolFailuresSurfaceAsUnavailable` |
-| P2-3 Qdrant 就绪检查不完整 | 校验距离类型 Cosine、稀疏向量 idf、payload 索引、模型指纹与预期条款命中 | `PolicyRagCollectionTest.compatibilityRequiresCosineDistanceAndIdfSparseVector`、`readinessRequiresStructureDimensionAndFingerprint` |
+| P2-3 Qdrant 就绪检查不完整 | 校验距离类型 Cosine、稀疏向量 idf、payload 索引、模型指纹与预期条款命中 | `PolicyRagCollectionTest.compatibilityRequiresCosineDistanceAndIdfSparseVector`、`readinessRequiresStructureDimensionAndCompleteChunks` |
 | P2-4 结算币种参数不一致 | `currency` 改为必填且仅接受 CNY，集成测试同步传参 | `AnalyticsAgentTest.settlementToolRequiresCurrencyUpfront` |
 | P2-5 前端手动选工具失效 | 显式选择工具直连受控接口，自动模式才交给模型，502/503/504 降级 | `vue-tsc --noEmit && vite build` |
+| 复审 P1 数值核验仍不严 | 模型回答按分句剔除数字，比例/班次/分钟/金额统一由服务端格式化；百分数只认放大 100 的写法；数字就近绑定分组 | `AnalyticsAgentTest.percentageUnitMistakeIsRejected`、`crossCarrierValueSwapIsRejected`、`narrativeKeepsOnlyQualitativeText`、`serverFactsCoverCountsAmountsAndMinutes`、`answerBodyIsServerFactsPlusQualitativeAnalysis`、`AnalyticsAgentFlowTest.dropsModelNumbersAndKeepsServerFacts`、`keepsQualitativeAnalysisBesideServerFacts` |
+| 复审 P2 就绪检查单点抽样 | 全量 scroll 当前指纹片段，按条款清单逐条核对 ID、摘要与数量，并统计旧指纹残留与多余片段 | `PolicyRagCollectionTest.chunkComparisonFlagsMissingDigestDriftAndUnexpected`、`chunkComparisonRejectsMixedFingerprintsEvenWhenCountMatches` |
 
-验证记录：后端 `80` 个测试全绿（新增 8 个），前端类型检查与构建通过。真实从库与团队 Embedding / 生成模型的联调结果待单独补充。
+验证记录：后端 `88` 个测试全绿（本轮新增 8 个），前端类型检查与构建通过。真实从库与团队 Embedding / 生成模型的联调结果待单独补充。
 
 ## 5. 样本手工验证与 Agent 演练
 

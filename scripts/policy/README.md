@@ -76,7 +76,7 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 
 以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。`sync` 只输出统计 JSON，不监听 Web 端口。
 
-首次接入团队集合时先初始化并核对结构。`init` 幂等创建集合（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`）和五个关键字索引、一个整数索引；集合已存在时会核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`，只补缺失索引，并在模型维度不一致时报错，不做破坏性重建。`status` 输出集合是否存在、向量维度、距离类型、稀疏向量、片段数、索引是否齐全、当前与集合内的模型指纹，以及未就绪原因；`verify` 还会核对结构与指纹，并跑四条固定检索，每条都要求命中指定条款（`STD-1.0-3`、`STD-1.0-4`、`STD-1.0-2`，mixed 用例要求同时命中 `CN-03` 与 `STD-1.0-3`），不满足即非零退出。
+首次接入团队集合时先初始化并核对结构。`init` 幂等创建集合（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`）和五个关键字索引、一个整数索引；集合已存在时会核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`，只补缺失索引，并在模型维度不一致时报错，不做破坏性重建。`status` 输出集合是否存在、向量维度、距离类型、稀疏向量、片段数、索引是否齐全，以及按当前模型指纹全量核对的结果：`expectedChunks`（条款清单应有多少片段）、`currentProfileChunks`、`staleChunks`（旧指纹残留）、`unexpectedChunks`（清单之外）、`missingChunks` 与 `missingIds`、`digestMismatches`、`chunksComplete`，未就绪时给出原因。`verify` 同样按 ID 与摘要逐条核对片段完整性，再跑四条固定检索，每条都要求命中指定条款（`STD-1.0-3`、`STD-1.0-4`、`STD-1.0-2`，mixed 用例要求同时命中 `CN-03` 与 `STD-1.0-3`），不满足即非零退出。
 
 ```powershell
 java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=init
@@ -153,7 +153,7 @@ $env:AGENT_ROLES = 'ADMIN'
 
 工具模板要在真实从库上确认列名与单位，配置 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD` 后执行 `.\mvnw.cmd -Dtest=AnalyticsToolsIT test`，它会按最近一周跑完六个模板并打印行数、水位与告警；未配置数据库时该用例自动跳过。
 
-未配置或从库未就绪时接口返回 503，前端自动回退到 `POST /api/analytics/agent/tools` 的手动工具选择。前端在“统计工具”里显式选定工具时直接调用受控接口，只有“根据问题匹配统计”才交给模型；模型超时（504）或不可用（502/503）同样降级到受控接口。启动日志会打印“条款检索就绪”或“条款检索未就绪”，也可用 `GET /api/policy-questions/status`（管理员）随时核对集合、维度、片段与模型配置；加 `?refresh=true` 跳过 60 秒缓存。
+未配置或从库未就绪时接口返回 503，前端自动回退到 `POST /api/analytics/agent/tools` 的手动工具选择。前端在“统计工具”里显式选定工具时直接调用受控接口，只有“根据问题匹配统计”才交给模型；模型超时（504）或不可用（502/503）同样降级到受控接口。精算回答的数值全部由服务端按固定模板生成，模型只输出定性解释，含数字的分句会被剔除并记入 `warnings`，响应里的 `analysis` 是剔除后的解释、`facts` 是服务端指标。启动日志会打印“条款检索就绪”或“条款检索未就绪”，也可用 `GET /api/policy-questions/status`（管理员）随时核对集合、维度、片段与模型配置；加 `?refresh=true` 跳过 60 秒缓存。
 
 ## 4　共享库小样本投保
 

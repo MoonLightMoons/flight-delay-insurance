@@ -126,13 +126,19 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
                 report.put("dimensionMatches", dimension == info.size());
                 ok &= dimension == info.size();
             }
-            // 指纹覆盖 Embedding 模型、查询与文档前缀，模型换掉后旧集合必须重新发布。
-            String stored = PolicyRagCollection.sampleProfile(cfg);
-            boolean fingerprintOk = cfg.fingerprint().equals(stored);
+            // 指纹覆盖 Embedding 模型、查询与文档前缀；按条款清单逐条核对片段 ID、摘要与数量。
+            PolicyRagCollection.Chunks chunks = PolicyRagCollection.chunks(cfg, catalog);
             report.put("expectedFingerprint", cfg.fingerprint());
-            report.put("collectionFingerprint", stored);
-            report.put("fingerprintMatches", fingerprintOk);
-            ok &= fingerprintOk;
+            report.put("expectedChunks", chunks.expected());
+            report.put("currentProfileChunks", chunks.current());
+            report.put("staleChunks", chunks.stale());
+            report.put("unexpectedChunks", chunks.unexpected());
+            report.put("missingChunks", chunks.missing());
+            report.put("digestMismatches", chunks.digestMismatch());
+            ArrayNode missingNode = report.putArray("missingIds");
+            chunks.missingIds().stream().limit(20).forEach(missingNode::add);
+            report.put("chunksComplete", chunks.complete());
+            ok &= chunks.complete();
         }
         ArrayNode cases = report.putArray("cases");
         // 每条用例都声明必须命中的条款 id，避免“有召回但命中了错误条款”也算通过。

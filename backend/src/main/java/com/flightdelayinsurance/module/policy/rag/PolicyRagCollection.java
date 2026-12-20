@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -26,6 +28,21 @@ public final class PolicyRagCollection {
 
     public record Info(boolean exists, Integer size, String distance, String sparse, Long points, String status,
             Set<String> indexes) {
+    }
+
+    /**
+     * 集合内的片段清单：expected 为按当前指纹重算的审核条款片段数，
+     * current 为指纹匹配的片段数，stale 为旧指纹残留，missing/digestMismatch 为缺口与摘要漂移。
+     */
+    public record Chunks(int expected, int current, int stale, int unexpected, int missing, int digestMismatch,
+            List<String> missingIds) {
+        public boolean complete() {
+            return expected > 0 && stale == 0 && unexpected == 0 && missing == 0 && digestMismatch == 0;
+        }
+    }
+
+    /** 集合里一条片段的可核对信息。 */
+    record Stored(String id, String digest, String profile) {
     }
 
     private PolicyRagCollection() {
@@ -165,20 +182,26 @@ public final class PolicyRagCollection {
                 boolean sparseOk = SPARSE_MODIFIER.equals(info.sparse());
                 boolean indexesComplete = info.indexes().containsAll(KEYWORD_FIELDS)
                         && info.indexes().containsAll(INTEGER_FIELDS);
-                String stored = sampleProfile(cfg);
-                boolean fingerprintMatches = cfg.fingerprint().equals(stored);
+                Chunks chunks = chunks(cfg, catalog);
                 out.put("embeddingDimension", dimension);
                 out.put("dimensionMatches", dimensionMatches);
                 out.put("distanceOk", distanceOk);
                 out.put("sparseOk", sparseOk);
                 out.put("indexesComplete", indexesComplete);
                 out.put("expectedFingerprint", cfg.fingerprint());
-                out.put("collectionFingerprint", stored);
-                out.put("fingerprintMatches", fingerprintMatches);
-                boolean ready = ready(info, dimension, stored, cfg.fingerprint());
+                out.put("expectedChunks", chunks.expected());
+                out.put("currentProfileChunks", chunks.current());
+                out.put("staleChunks", chunks.stale());
+                out.put("unexpectedChunks", chunks.unexpected());
+                out.put("missingChunks", chunks.missing());
+                out.put("digestMismatches", chunks.digestMismatch());
+                ArrayNode missingIds = out.putArray("missingIds");
+                chunks.missingIds().stream().limit(20).forEach(missingIds::add);
+                out.put("chunksComplete", chunks.complete());
+                boolean ready = ready(info, dimension, chunks);
                 out.put("ready", ready);
-                if (!ready) out.put("error", readinessError(info, dimensionMatches, distanceOk, sparseOk,
-                        indexesComplete, fingerprintMatches));
+                if (!ready) out.put("error", readinessError(dimensionMatches, distanceOk, sparseOk,
+                        indexesComplete, chunks));
             } else {
                 out.put("ready", false);
                 out.put("error", "集合不存在，请先执行 --policy.rag.command=init");
@@ -195,43 +218,97 @@ public final class PolicyRagCollection {
         PolicyRagQdrant.call(cfg, true, "/index?wait=true", indexBody(field, integer), "PUT");
     }
 
-    /** 抽样读取一个点的 payload.profile，用于比对当前 Embedding 模型与分块前缀的指纹。 */
-    static String sampleProfile(PolicyRagSettings cfg) {
-        ObjectNode body = PolicyRagUtil.JSON.createObjectNode();
-        body.put("limit", 1);
-        body.putArray("with_payload").add("profile");
-        body.put("with_vector", false);
-        JsonNode result = PolicyRagQdrant.call(cfg, false, "/points/scroll", body, "POST");
-        JsonNode points = result == null ? null : result.path("points");
-        if (points == null || !points.isArray() || points.isEmpty()) return null;
-        String profile = points.get(0).path("payload").path("profile").asText("");
-        return profile.isBlank() ? null : profile;
+    /**
+     * 全量核对当前指纹下的片段清单：不再抽样单点，而是按审核条款清单重算预期片段，
+     * 逐条比对 ID 与摘要，并统计旧指纹残留与多余片段，避免新旧数据共存或只发布一部分时误判就绪。
+     */
+    static Chunks chunks(PolicyRagSettings cfg, PolicyClauseCatalog catalog) {
+        Map<String, String> expected = new LinkedHashMap<>();
+        for (PolicyPieces.Piece piece : PolicyPieces.pieces(catalog.entries(), cfg.fingerprint()))
+            expected.put(piece.id(), piece.digest());
+        return compare(expected, scroll(cfg), cfg.fingerprint());
     }
 
-    static boolean fingerprintMatches(PolicyRagSettings cfg) {
-        return cfg.fingerprint().equals(sampleProfile(cfg));
+    static Chunks compare(Map<String, String> expected, List<Stored> stored, String fingerprint) {
+        Map<String, String> current = new LinkedHashMap<>();
+        int stale = 0;
+        for (Stored point : stored) {
+            if (fingerprint != null && fingerprint.equals(point.profile())) current.put(point.id(), point.digest());
+            else stale++;
+        }
+        int missing = 0;
+        int mismatch = 0;
+        int unexpected = 0;
+        List<String> missingIds = new ArrayList<>();
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            String digest = current.get(entry.getKey());
+            if (digest == null) {
+                missing++;
+                missingIds.add(entry.getKey());
+            } else if (!digest.equals(entry.getValue())) {
+                mismatch++;
+            }
+        }
+        for (String id : current.keySet()) if (!expected.containsKey(id)) unexpected++;
+        return new Chunks(expected.size(), current.size(), stale, unexpected, missing, mismatch, List.copyOf(missingIds));
     }
 
-    /** 就绪判定：结构、维度、指纹与可检索片段全部满足；status 与回归测试共用同一套口径。 */
-    static boolean ready(Info info, int dimension, String stored, String expected) {
-        return info.exists() && info.points() != null && info.points() > 0
-                && info.size() != null && info.size() == dimension
+    /** 分页读取全部片段的 id、摘要与指纹，单页上限 256 条。 */
+    static List<Stored> scroll(PolicyRagSettings cfg) {
+        List<Stored> out = new ArrayList<>();
+        JsonNode offset = null;
+        for (int page = 0; page < 100; page++) {
+            ObjectNode body = PolicyRagUtil.JSON.createObjectNode();
+            body.put("limit", 256);
+            body.putArray("with_payload").add("profile").add("digest");
+            body.put("with_vector", false);
+            if (offset != null && !offset.isNull()) body.set("offset", offset);
+            JsonNode result = PolicyRagQdrant.call(cfg, false, "/points/scroll", body, "POST");
+            JsonNode points = result == null ? null : result.path("points");
+            if (points == null || !points.isArray() || points.isEmpty()) break;
+            for (JsonNode point : points) {
+                JsonNode payload = point.path("payload");
+                out.add(new Stored(point.path("id").asText(""), payload.path("digest").asText(""),
+                        payload.path("profile").asText("")));
+            }
+            offset = result.get("next_page_offset");
+            if (offset == null || offset.isNull()) break;
+        }
+        return out;
+    }
+
+    /** 就绪判定：结构、维度与片段完整性全部满足；status、verify 与回归测试共用同一套口径。 */
+    static boolean ready(Info info, int dimension, Chunks chunks) {
+        return info.exists() && info.size() != null && info.size() == dimension
                 && DISTANCE.equals(info.distance()) && SPARSE_MODIFIER.equals(info.sparse())
                 && info.indexes().containsAll(KEYWORD_FIELDS) && info.indexes().containsAll(INTEGER_FIELDS)
-                && expected != null && expected.equals(stored);
+                && chunks.complete();
     }
 
     /** 逐项列出未就绪原因，避免只看到 ready=false 却不知道缺什么。 */
-    private static String readinessError(Info info, boolean dimensionMatches, boolean distanceOk, boolean sparseOk,
-            boolean indexesComplete, boolean fingerprintMatches) {
+    private static String readinessError(boolean dimensionMatches, boolean distanceOk, boolean sparseOk,
+            boolean indexesComplete, Chunks chunks) {
         List<String> reasons = new ArrayList<>();
-        if (info.points() == null || info.points() <= 0) reasons.add("集合没有可检索的条款片段，请执行 sync --policy.rag.apply=true");
+        if (chunks.expected() <= 0) reasons.add("条款清单没有可发布的片段，请检查 docs/ai/clauses.json");
+        if (chunks.missing() > 0)
+            reasons.add("缺少 " + chunks.missing() + " 个当前条款片段（" + sample(chunks.missingIds())
+                    + "），请执行 sync --policy.rag.apply=true");
+        if (chunks.digestMismatch() > 0)
+            reasons.add("有 " + chunks.digestMismatch() + " 个片段摘要与审核条款不一致，请重新发布");
+        if (chunks.stale() > 0)
+            reasons.add("集合中有 " + chunks.stale() + " 个旧指纹片段，请切换到新模型后重新发布或清理旧数据");
+        if (chunks.unexpected() > 0)
+            reasons.add("集合中有 " + chunks.unexpected() + " 个条款清单之外的片段，请清理后重新发布");
         if (!dimensionMatches) reasons.add("向量维度与当前 Embedding 模型不一致，请更换集合或重新发布");
         if (!distanceOk) reasons.add("距离类型应为 " + DISTANCE);
         if (!sparseOk) reasons.add("缺少 " + SPARSE + " 稀疏向量（" + SPARSE_MODIFIER + "）");
         if (!indexesComplete) reasons.add("payload 索引不完整");
-        if (!fingerprintMatches) reasons.add("集合指纹与当前 Embedding 模型或分块前缀不一致，请重新发布");
         return String.join("；", reasons);
+    }
+
+    private static String sample(List<String> ids) {
+        if (ids.isEmpty()) return "无需补齐";
+        return String.join("、", ids.subList(0, Math.min(3, ids.size()))) + (ids.size() > 3 ? " 等" : "");
     }
 
     private static int chunkCount(PolicyRagSettings cfg, PolicyClauseCatalog catalog) {

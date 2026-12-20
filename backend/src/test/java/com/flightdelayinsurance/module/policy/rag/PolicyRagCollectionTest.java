@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,14 +77,61 @@ class PolicyRagCollectionTest {
     }
 
     @Test
-    void readinessRequiresStructureDimensionAndFingerprint() {
+    void readinessRequiresStructureDimensionAndCompleteChunks() {
         PolicyRagCollection.Info info = info("Cosine", "idf", 1024, 25L);
-        assertTrue(PolicyRagCollection.ready(info, 1024, "abc", "abc"));
-        assertFalse(PolicyRagCollection.ready(info, 768, "abc", "abc"));
-        assertFalse(PolicyRagCollection.ready(info, 1024, "abc", "def"));
-        assertFalse(PolicyRagCollection.ready(info("Dot", "idf", 1024, 25L), 1024, "abc", "abc"));
-        assertFalse(PolicyRagCollection.ready(info("Cosine", null, 1024, 25L), 1024, "abc", "abc"));
-        assertFalse(PolicyRagCollection.ready(info("Cosine", "idf", 1024, 0L), 1024, "abc", "abc"));
+        assertTrue(PolicyRagCollection.ready(info, 1024, chunks(25, 25, 0, 0, 0, 0)));
+        assertFalse(PolicyRagCollection.ready(info, 768, chunks(25, 25, 0, 0, 0, 0)));
+        assertFalse(PolicyRagCollection.ready(info("Dot", "idf", 1024, 25L), 1024, chunks(25, 25, 0, 0, 0, 0)));
+        assertFalse(PolicyRagCollection.ready(info("Cosine", null, 1024, 25L), 1024, chunks(25, 25, 0, 0, 0, 0)));
+        // 点数大于零但少了片段，同样不算就绪。
+        assertFalse(PolicyRagCollection.ready(info, 1024, chunks(25, 4, 0, 0, 21, 0)));
+    }
+
+    @Test
+    void chunkComparisonFlagsMissingDigestDriftAndUnexpected() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("STD-1.0-1", "d1");
+        expected.put("STD-1.0-2", "d2");
+        expected.put("STD-1.0-3", "d3");
+        List<PolicyRagCollection.Stored> stored = List.of(
+                new PolicyRagCollection.Stored("STD-1.0-1", "d1", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-2", "d2-old", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-9", "d9", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-3", "d3", "old"));
+        PolicyRagCollection.Chunks chunks = PolicyRagCollection.compare(expected, stored, "current");
+        assertEquals(3, chunks.expected());
+        assertEquals(3, chunks.current());
+        assertEquals(1, chunks.stale());
+        assertEquals(1, chunks.unexpected());
+        assertEquals(1, chunks.missing());
+        assertEquals(1, chunks.digestMismatch());
+        assertEquals(List.of("STD-1.0-3"), chunks.missingIds());
+        assertFalse(chunks.complete());
+    }
+
+    @Test
+    void chunkComparisonRejectsMixedFingerprintsEvenWhenCountMatches() {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("STD-1.0-1", "d1");
+        expected.put("STD-1.0-2", "d2");
+        assertTrue(PolicyRagCollection.compare(expected, List.of(
+                new PolicyRagCollection.Stored("STD-1.0-1", "d1", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-2", "d2", "current")), "current").complete());
+        assertTrue(PolicyRagCollection.compare(expected, List.of(
+                new PolicyRagCollection.Stored("STD-1.0-1", "d1", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-2", "d2", "current")), "current").complete());
+        // 新旧模型数据共存时总量仍然够，但只覆盖了一半条款，必须判为未就绪。
+        PolicyRagCollection.Chunks mixed = PolicyRagCollection.compare(expected, List.of(
+                new PolicyRagCollection.Stored("STD-1.0-1", "d1", "current"),
+                new PolicyRagCollection.Stored("STD-1.0-2", "d2-legacy", "legacy")), "current");
+        assertEquals(1, mixed.stale());
+        assertEquals(1, mixed.missing());
+        assertFalse(mixed.complete());
+    }
+
+    private static PolicyRagCollection.Chunks chunks(int expected, int current, int stale, int unexpected,
+            int missing, int mismatch) {
+        return new PolicyRagCollection.Chunks(expected, current, stale, unexpected, missing, mismatch, List.of());
     }
 
     private static PolicyRagCollection.Info info(String distance, String sparse) {

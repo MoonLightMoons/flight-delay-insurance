@@ -186,15 +186,21 @@ public class AnalyticsAgentService {
         String answer = reply.path("answer").asText("").strip();
         String clarification = reply.path("clarification").asText("").strip();
         Map<String, Object> last = results.getLast();
+        String analysis = "";
         if ("NEED_CLARIFICATION".equals(status)) {
             if (clarification.isEmpty()) clarification = answer.isEmpty() ? "请补充统计区间、统计对象或指标。" : answer;
             answer = clarification;
-        } else if (answer.isEmpty()) {
-            answer = factsAnswer(results);
-            warnings.add("模型未返回结论，已改为服务端指标摘要");
-        } else if (!grounded(answer, results)) {
-            answer = factsAnswer(results);
-            warnings.add("模型回答未通过指标级核验，已改为服务端指标摘要");
+        } else {
+            // 统计数值统一由服务端事实给出，模型回答只保留不含数字的定性解释。
+            AgentFacts.Narrative narrative = AgentFacts.qualitative(answer);
+            analysis = narrative.text();
+            if (narrative.dropped()) warnings.add("模型回答中的统计数字已丢弃，数值统一采用服务端指标");
+            if (analysis.isEmpty()) warnings.add("模型未给出可用的定性解释，仅展示服务端指标");
+            else if (!grounded(analysis, results)) {
+                analysis = "";
+                warnings.add("模型定性解释未通过指标级核验，已丢弃");
+            }
+            answer = factsText(analysis, results);
         }
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
         answer = cashDisclosure(answer, last == null ? null : String.valueOf(last.get("tool")));
@@ -203,6 +209,7 @@ public class AnalyticsAgentService {
         out.put("queryId", UUID.randomUUID().toString());
         out.put("status", status);
         out.put("answer", answer);
+        if (!analysis.isEmpty()) out.put("analysis", analysis);
         if (!clarification.isEmpty()) out.put("clarification", clarification);
         out.put("model", settings.model());
         ArrayNode callNodes = out.putArray("toolCalls");
@@ -324,15 +331,15 @@ public class AnalyticsAgentService {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
                 + "规则：\n"
-                + "1. 只能使用工具返回的数据作答，禁止编造或推算工具结果中没有的数值；"
-                + "指标名称必须与返回列一一对应，不得把准点率与延误率互换，也不得把某个分组的数值写成另一个分组。\n"
+                + "1. 统计数值由服务端按工具结果统一给出，answer 里不要出现任何具体数字、百分比或金额，"
+                + "只写定性判断（例如“A 航司的准点表现好于 B 航司”）；禁止编造或推算工具结果中没有的结论。\n"
                 + "2. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
                 + "3. 历史航班覆盖 2024-01-01 至 2025-12-31（UTC 航班日期，区间不含截止日），今天是 " + today
                 + "。用户未给区间时，默认取覆盖范围内最近 30 天。\n"
-                + "4. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本少于 30 班时必须提示低样本。\n"
-                + "5. 结算赔付比来自模拟资金流水（SIMULATED），回答时必须说明不是 BTS 实测数据。\n"
-                + "6. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"中文结论\","
+                + "4. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要在定性解释里提示低样本。\n"
+                + "5. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
+                + "6. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"不含数字的中文定性结论\","
                 + "\"clarification\":null 或待补充信息,\"chartType\":\"BAR|LINE|PIE|TABLE\","
                 + "\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
     }
@@ -470,11 +477,19 @@ public class AnalyticsAgentService {
         }
     }
 
-    /** 回退答案只使用服务端计算的事实，保证指标名与数值不可能错配。 */
-    static String factsAnswer(List<Map<String, Object>> results) {
+    /** 答案主体只使用服务端计算的事实，模型提供的定性解释附在后面，指标名与数值不可能错配。 */
+    static String factsText(String analysis, List<Map<String, Object>> results) {
         List<String> facts = AgentFacts.conclusions(results, 5);
-        if (facts.isEmpty()) return summary(results);
-        return String.join("；", facts) + "。以上指标由服务端按固定模板计算，模型仅负责解释。";
+        StringBuilder text = new StringBuilder();
+        if (facts.isEmpty()) text.append(summary(results));
+        else text.append(String.join("；", facts)).append("。以上数值由服务端按固定模板计算。");
+        if (analysis != null && !analysis.isEmpty()) text.append(' ').append(analysis);
+        return text.toString();
+    }
+
+    /** 回退答案：只用服务端事实，不拼接模型文本。 */
+    static String factsAnswer(List<Map<String, Object>> results) {
+        return factsText("", results);
     }
 
     /** 不依赖模型的确定性摘要：区间、行数与首行指标。 */

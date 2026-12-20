@@ -124,6 +124,73 @@ class AnalyticsAgentTest {
     }
 
     @Test
+    void percentageUnitMistakeIsRejected() {
+        List<Map<String, Object>> results = onTimeData();
+        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80%", results));
+        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80.0%", results));
+        // 实际 80%，写成 0.8% 属于单位错误，不能再靠原始比例写法蒙过去。
+        assertFalse(AnalyticsAgentService.grounded("AA 准点率 0.8%", results));
+        assertFalse(AnalyticsAgentService.grounded("AA 延误率 0.2%", results));
+    }
+
+    @Test
+    void crossCarrierValueSwapIsRejected() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.ON_TIME);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("rows", List.of(carrierRow("AA", 0.8125, 0.1875, 16),
+                carrierRow("UA", 0.75, 0.25, 20)));
+        List<Map<String, Object>> results = List.of(data);
+        assertTrue(AnalyticsAgentService.grounded("AA 准点率 81.3%，UA 准点率 75%", results));
+        assertFalse(AnalyticsAgentService.grounded("AA 准点率 75%，UA 准点率 81.3%", results));
+        // 句子里只有一个分组时，另一个分组的数值也不能借用。
+        assertFalse(AnalyticsAgentService.grounded("AA 准点率 75%", results));
+    }
+
+    @Test
+    void narrativeKeepsOnlyQualitativeText() {
+        AgentFacts.Narrative mixed = AgentFacts.qualitative("AA 的整体准点表现较好，准点率 81.3%。延误主要由天气导致。");
+        assertTrue(mixed.dropped());
+        assertFalse(mixed.text().contains("81.3"));
+        assertTrue(mixed.text().contains("AA 的整体准点表现较好"));
+        assertTrue(mixed.text().contains("延误主要由天气导致"));
+        AgentFacts.Narrative clean = AgentFacts.qualitative("AA 的整体准点表现优于 UA。");
+        assertFalse(clean.dropped());
+        assertEquals("AA 的整体准点表现优于 UA。", clean.text());
+    }
+
+    @Test
+    void serverFactsCoverCountsAmountsAndMinutes() {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("route", "PEK→SHA");
+        row.put("totalFlights", 1234);
+        row.put("averageArrivalDelayMinutes", 18.75);
+        row.put("premiumAmount", "1234567.5");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.ON_TIME);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("rows", List.of(row));
+        data.put("columns", List.of(column("totalFlights", "航班总数", "班"),
+                column("averageArrivalDelayMinutes", "平均到达延误", "分钟"),
+                column("premiumAmount", "保费金额", "元")));
+        String fact = AgentFacts.conclusions(List.of(data), 5).getFirst();
+        assertTrue(fact.contains("航班总数 1,234 班"));
+        assertTrue(fact.contains("平均到达延误 18.8 分钟"));
+        assertTrue(fact.contains("保费金额 1,234,567.50 元"));
+    }
+
+    @Test
+    void answerBodyIsServerFactsPlusQualitativeAnalysis() {
+        List<Map<String, Object>> results = onTimeData();
+        String answer = AnalyticsAgentService.factsText("AA 的整体准点表现较好。", results);
+        assertTrue(answer.contains("准点率 80%"));
+        assertTrue(answer.contains("以上数值由服务端按固定模板计算"));
+        assertTrue(answer.endsWith("AA 的整体准点表现较好。"));
+        // 没有定性解释时只展示服务端事实，不拼接任何模型文本。
+        assertEquals(AnalyticsAgentService.factsAnswer(results), AnalyticsAgentService.factsText("", results));
+    }
+
+    @Test
     void serverFactsCarryIndicatorNamesAndValues() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("route", "PEK→SHA");
@@ -226,6 +293,29 @@ class AnalyticsAgentTest {
         env.put("analytics-agent.roles", "ADMIN");
         env.put("analytics-agent.max-tool-calls", "6");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
+    }
+
+    private static List<Map<String, Object>> onTimeData() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.ON_TIME);
+        data.put("rowCount", 1);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("rows", List.of(carrierRow("AA", 0.8, 0.2, 100)));
+        data.put("columns", List.of(column("carrierCode", "航司", "string"),
+                column("onTimeRate", "准点率", "比例"),
+                column("delayRate", "到达延误率", "比例"),
+                column("totalFlights", "航班总数", "班")));
+        return List.of(data);
+    }
+
+    private static Map<String, Object> carrierRow(String code, double onTime, double delay, int flights) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("carrierCode", code);
+        row.put("totalFlights", flights);
+        row.put("eligibleFlights", flights);
+        row.put("onTimeRate", onTime);
+        row.put("delayRate", delay);
+        return row;
     }
 
     private static Map<String, Object> row(String key, Object value, String metric, Object number) {
