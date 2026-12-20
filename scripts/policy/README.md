@@ -70,36 +70,51 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 - 可选重排服务使用 `POLICY_RERANK_BASE_URL`、`POLICY_RERANK_MODEL`、`POLICY_RERANK_API_KEY`。约定 POST /rerank 接受 model、query、documents、top_n，按相关度返回 results[].index。错误、超时、重复或越界编号均回退至 RRF。本轮基线关闭该服务。
 - 聊天服务可选。金额试算由服务端直接返回，只有条款解释使用对话模型。兼容端点需支持结构化输出或 JSON 对象。接口超时或内容未通过校验时展示审核原文和规则试算。只有日常服务收到用户问题，发布命令只向 Embedding 服务发送审核资料。请勿在问题中输入账号或个人信息。
 
-### 3.2　资料发布
+### 3.2　资料发布（全量重建）
 
-由知识库维护者在独立终端执行。使用 Qdrant 1.20.4 实测，集合使用命名向量 `semantic` 和稀疏向量 `bm25`，开启 IDF。管理员为本模块分配独立集合和写入密钥。脚本只向目标集合新增或更新片段，不清空旧集合。默认模式仅报告差异。
+由知识库维护者在独立终端执行。使用 Qdrant 1.x 实测，集合使用命名向量 `semantic` 和稀疏向量 `bm25`，开启 IDF。管理员为本模块分配独立集合名和写入密钥。
 
-以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。`sync` 只输出统计 JSON，不监听 Web 端口。
+发布采用**全量重建 + 别名切换**，不再做增量补齐：每次把 25 个片段全部写入暂存集合 `<集合名>__<UTC 时间戳>`，按条款清单逐条核对 ID、摘要、数量与结构，通过后用一个请求把别名 `<集合名>` 原子指向新集合；校验不通过则丢弃暂存集合并保留线上别名，现有知识库不受影响。因此条款撤下、换版或 Embedding 模型/维度切换都不会残留旧片段，调用方配置的集合名也不必改。
 
-首次接入团队集合时先初始化并核对结构。`init` 幂等创建集合（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`）和五个关键字索引、一个整数索引；集合已存在时会核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`，只补缺失索引，并在模型维度不一致时报错，不做破坏性重建。`status` 输出集合是否存在、向量维度、距离类型、稀疏向量、片段数、索引是否齐全，以及按当前模型指纹全量核对的结果：`expectedChunks`（条款清单应有多少片段）、`currentProfileChunks`、`staleChunks`（旧指纹残留）、`unexpectedChunks`（清单之外）、`missingChunks` 与 `missingIds`、`digestMismatches`、`chunksComplete`，未就绪时给出原因。`verify` 同样按 ID 与摘要逐条核对片段完整性，再跑四条固定检索，每条都要求命中指定条款（`STD-1.0-3`、`STD-1.0-4`、`STD-1.0-2`，mixed 用例要求同时命中 `CN-03` 与 `STD-1.0-3`），不满足即非零退出。
+以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。命令只输出统计 JSON，不监听 Web 端口。
 
 ```powershell
-java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=init
-java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=status
-java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=verify
+$jar = 'backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar'
+$common = @('--spring.main.web-application-type=none','--spring.main.banner-mode=off','--logging.level.root=WARN')
+java -jar $jar @common --policy.rag.command=status
+java -jar $jar @common --policy.rag.command=rebuild            # 预演：只打印计划，不写库
 ```
 
-`init` 只使用只读密钥检查，创建与写入需要 `POLICY_QDRANT_WRITE_KEY`。集合不存在且未配置写密钥时会停止，不会降级到公开集合。`init`、`sync`、`verify` 缺配置时会直接列出缺少的键名。
-
-`verify` 会输出每条命中的 `similarity` 与 `lexical`，换用真实向量模型后先看这两列再定阈值：`POLICY_RAG_MIN_SIMILARITY`（缺省 0.78）是单条证据的准入门槛，`POLICY_RAG_STRONG_SIMILARITY`（缺省 0.90）是无主题命中时仍需强证据的门槛，两者都只读环境变量，改完重启即可，不必重新编译。`status` 会回显当前阈值与 `missingConfig` 清单。
+预演输出的 `stagingCollection` 是本次将创建的暂存集合名，`total` 是待写入片段数。确认无误后加写密钥执行实际重建。
 
 ```powershell
-java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync
 $env:POLICY_QDRANT_WRITE_KEY = Read-PolicySecret '本集合发布密钥'
 try {
-    java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync --policy.rag.apply=true
+    java -jar $jar @common --policy.rag.command=rebuild --policy.rag.apply=true
 } finally {
     Remove-Item Env:POLICY_QDRANT_WRITE_KEY
 }
-java -jar backend/target/flight-delay-insurance-0.1.0-SNAPSHOT.jar --spring.main.web-application-type=none --spring.main.banner-mode=off --logging.level.root=WARN --policy.rag.command=sync
+java -jar $jar @common --policy.rag.command=status
+java -jar $jar @common --policy.rag.command=verify
 ```
 
-首次发布 25 个片段，重复执行时 `pending=0`、`written=0`。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。换版时追加新编号及版本。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
+重建报告的关键字段：`written`（实际写入点数）、`expectedChunks`/`writtenChunks`/`missingChunks`/`digestMismatches`/`chunksComplete`（片段完整性）、`switched`（是否已切换别名）、`activeCollection`（切换后对外生效的物理集合）、`previousCollection`（切换前的物理集合，保留备查）。
+
+`status` 输出集合是否存在、`alias`（配置的集合名是否为别名）、`activeCollection`、向量维度、距离类型、稀疏向量、片段数、索引是否齐全，以及按当前模型指纹全量核对的结果：`expectedChunks`（条款清单应有多少片段）、`currentProfileChunks`、`staleChunks`（旧指纹残留）、`unexpectedChunks`（清单之外）、`missingChunks` 与 `missingIds`、`digestMismatches`、`chunksComplete`，未就绪时给出原因与下一步命令。`verify` 同样按 ID 与摘要逐条核对片段完整性，再跑四条固定检索，每条都要求命中指定条款（`STD-1.0-3`、`STD-1.0-4`、`STD-1.0-2`，mixed 用例要求同时命中 `CN-03` 与 `STD-1.0-3`），不满足即非零退出。
+
+`init` 仍保留，用于在正式重建前把集合结构（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`、五个关键词索引与一个整数索引）先建出来并核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`；已有别名时 `init` 不覆盖线上集合。`init` 只使用只读密钥检查，创建与写入需要 `POLICY_QDRANT_WRITE_KEY`。集合不存在且未配置写密钥时会停止，不会降级到公开集合。各命令缺配置时会直接列出缺少的键名。
+
+`verify` 会输出每条命中的 `similarity` 与 `lexical`，换用真实向量模型后先看这两列再定阈值：`POLICY_RAG_MIN_SIMILARITY`（缺省 0.78）是单条证据的准入门槛，`POLICY_RAG_STRONG_SIMILARITY`（缺省 0.90）是无主题命中时仍需强证据的门槛，两者都只读环境变量，改完重启即可，不必重新编译。`status` 会回显当前阈值与 `missingConfig` 清单。
+
+三种常见变更的做法：
+
+| 变更 | 操作 |
+|---|---|
+| 条款换版 / 新增 / 撤下 | 改 [clauses.json](../../docs/ai/clauses.json) 后执行一次 `rebuild --policy.rag.apply=true`，别名自动指向新集合 |
+| 更换 Embedding 模型、版本或前缀 | 改 `POLICY_EMBEDDING_*` 后执行一次 `rebuild --policy.rag.apply=true`；模型指纹变化会让所有片段重算，旧集合整体被替换 |
+| 重建失败 / 想回滚 | 重建失败不会动线上别名；如需回到上一版，用 `POST /collections/aliases` 把别名指回 `previousCollection` 即可，再排查原因 |
+
+旧物理集合（`<集合名>__<时间戳>`）保留一份便于回查与回滚，确认稳定后由维护者手工删除，脚本不会自动清理。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
 
 ### 3.3　预览与测试
 
@@ -138,7 +153,7 @@ $env:POLICY_QDRANT_COLLECTION = 's103_review_2'
 
 ### 3.4　精算分析 Agent
 
-自然语言入口 `POST /api/analytics/agent/queries` 只在 `business` 配置注册，默认仅保险公司管理员可调用。模型只拿到六个只读工具的 JSON Schema，参数由服务端收敛后交给固定 SQL 模板，单次最多 3 次工具调用、2 个并发；最终回答中的数字必须能在工具结果中找到，否则替换为服务端摘要；结算类结果若模型没写“模拟资金流水”，由服务端补一句固定披露。
+自然语言入口 `POST /api/analytics/agent/queries` 只在 `business` 配置注册，默认仅保险公司管理员可调用。模型只拿到六个只读工具的 JSON Schema，参数由服务端收敛后交给固定 SQL 模板，单次最多 3 次工具调用、2 个并发。分工是：数据库提供可信数据，后端负责业务规则与确定性计算（参数校验、SQL 模板、`facts` 指标格式化），模型负责理解、分析和解释。`facts` 里的数字全部由服务端生成；模型的 `answer` 原样返回，后端不再解析其中数字、也不按分句删除，约束交给 System Prompt（只能依据工具数据引用真实数值、可做派生比较、禁止编造与无依据的因果归因）。前端把 `facts` 显示为“数据库统计结果”、把 `answer` 显示为“AI 分析”，并固定附一句“AI 分析仅供参考，具体数据以数据库统计结果为准。”结算类结果若模型没写“模拟资金流水”，由服务端补一句固定披露。
 
 ```powershell
 $env:AGENT_LLM_BASE_URL = 'https://<对话服务>/v1'
@@ -153,7 +168,7 @@ $env:AGENT_ROLES = 'ADMIN'
 
 工具模板要在真实从库上确认列名与单位，配置 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD` 后执行 `.\mvnw.cmd -Dtest=AnalyticsToolsIT test`，它会按最近一周跑完六个模板并打印行数、水位与告警；未配置数据库时该用例自动跳过。
 
-未配置或从库未就绪时接口返回 503，前端自动回退到 `POST /api/analytics/agent/tools` 的手动工具选择。前端在“统计工具”里显式选定工具时直接调用受控接口，只有“根据问题匹配统计”才交给模型；模型超时（504）或不可用（502/503）同样降级到受控接口。精算回答的数值全部由服务端按固定模板生成，模型只输出定性解释，含数字的分句会被剔除并记入 `warnings`，响应里的 `analysis` 是剔除后的解释、`facts` 是服务端指标。启动日志会打印“条款检索就绪”或“条款检索未就绪”，也可用 `GET /api/policy-questions/status`（管理员）随时核对集合、维度、片段与模型配置；加 `?refresh=true` 跳过 60 秒缓存。
+未配置或从库未就绪时接口返回 503，前端自动回退到 `POST /api/analytics/agent/tools` 的手动工具选择。前端在“统计工具”里显式选定工具时直接调用受控接口，只有“根据问题匹配统计”才交给模型；模型超时（504）或不可用（502/503）同样降级到受控接口。模型没给出分析时后端保留 `facts` 并在 `warnings` 中记一条“模型未给出分析，仅返回数据库统计结果”。启动日志会打印“条款检索就绪”或“条款检索未就绪”，也可用 `GET /api/policy-questions/status`（管理员）随时核对集合、维度、片段与模型配置；加 `?refresh=true` 跳过 60 秒缓存。
 
 ## 4　共享库小样本投保
 

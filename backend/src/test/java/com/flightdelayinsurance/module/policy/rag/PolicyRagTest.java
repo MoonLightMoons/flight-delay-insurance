@@ -96,14 +96,19 @@ class PolicyRagTest {
         List<PolicyPieces.Piece> a = PolicyPieces.pieces(CATALOG.entries(), "model-1");
         Set<String> known = a.stream().map(PolicyPieces.Piece::id).collect(Collectors.toSet());
         assertEquals(25, a.size());
-        assertEquals(0, PolicyRagSync.planSync(a, known).size());
         List<PolicyClauseCatalog.ClauseEntry> modified = CATALOG.entries().stream().map(e -> e.id().equals(TERMS.id())
                 ? new PolicyClauseCatalog.ClauseEntry(e.id(), e.kind(), e.title(), e.version(), e.productCode(),
                         e.article(), e.tags(), e.body() + "修订。", e.url())
                 : e).toList();
-        List<PolicyPieces.Piece> b = PolicyPieces.pieces(modified, "model-1");
-        assertEquals(1, PolicyRagSync.planSync(b, known).size());
-        assertEquals(25, PolicyRagSync.planSync(PolicyPieces.pieces(CATALOG.entries(), "model-2"), known).size());
+        Set<String> revised = PolicyPieces.pieces(modified, "model-1").stream()
+                .map(PolicyPieces.Piece::id).collect(Collectors.toSet());
+        assertEquals(25, revised.size());
+        // 只改动一条条款时，只有该条款的片段 id 变化，其余片段在全量重建后可复用同一批 id。
+        assertEquals(1, revised.stream().filter(id -> !known.contains(id)).count());
+        // 换 Embedding 指纹后片段整体重算，与旧集合不可能撞 id，重建必须走全新集合。
+        Set<String> otherModel = PolicyPieces.pieces(CATALOG.entries(), "model-2").stream()
+                .map(PolicyPieces.Piece::id).collect(Collectors.toSet());
+        assertEquals(0, otherModel.stream().filter(known::contains).count());
 
         String longBody = "分段条款。".repeat(150);
         PolicyClauseCatalog.ClauseEntry longEntry = new PolicyClauseCatalog.ClauseEntry(TERMS.id(), TERMS.kind(),

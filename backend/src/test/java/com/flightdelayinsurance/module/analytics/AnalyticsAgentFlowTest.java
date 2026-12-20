@@ -29,7 +29,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 自然语言入口的闭环回归：真实 HTTP 往返 + 工具调用 + 服务端数值核验与图表生成。 */
+/** 自然语言入口的闭环回归：真实 HTTP 往返 + 工具调用 + 服务端统计事实与图表生成。 */
 class AnalyticsAgentFlowTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String GOOD_ANSWER = """
@@ -85,7 +85,7 @@ class AnalyticsAgentFlowTest {
     }
 
     @Test
-    void runsToolCallAndReturnsGroundedAnswer() {
+    void runsToolCallAndReturnsModelAnalysisBesideServerFacts() {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(onTimeData());
@@ -93,12 +93,11 @@ class AnalyticsAgentFlowTest {
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
         assertEquals("SUCCESS", reply.path("status").asText());
-        // 数值一律来自服务端事实，模型回答里的数字整句丢弃。
-        assertTrue(reply.path("answer").asText().contains("准点率 81.3%"));
-        assertTrue(reply.path("answer").asText().contains("以上数值由服务端按固定模板计算"));
-        assertFalse(reply.path("answer").asText().contains("共返回 1 行"));
-        assertTrue(reply.path("analysis").asText("").isEmpty());
-        assertTrue(reply.path("warnings").toString().contains("统计数字已丢弃"));
+        // 模型分析原样返回，统计数值另由服务端事实给出，两者互不覆盖。
+        assertTrue(reply.path("answer").asText().contains("AA 准点率 81.3%"));
+        assertEquals(1, reply.path("facts").size());
+        assertTrue(reply.path("facts").path(0).asText().contains("准点率 81.3%"));
+        assertTrue(reply.path("warnings").toString().equals("[]"));
         assertEquals("stub-agent", reply.path("model").asText());
         assertEquals(1, reply.path("toolCalls").size());
         assertEquals(ReportSql.ON_TIME, reply.path("toolCalls").path(0).path("tool").asText());
@@ -112,7 +111,7 @@ class AnalyticsAgentFlowTest {
     }
 
     @Test
-    void dropsModelNumbersAndKeepsServerFacts() {
+    void modelAnalysisIsKeptWhileFactsStayAuthoritative() {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(onTimeData());
@@ -121,23 +120,23 @@ class AnalyticsAgentFlowTest {
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
         assertEquals("SUCCESS", reply.path("status").asText());
-        assertFalse(reply.path("answer").asText().contains("95.5"));
-        assertTrue(reply.path("answer").asText().contains("81.3%"));
-        assertTrue(reply.path("warnings").toString().contains("统计数字已丢弃"));
+        // 简化后不再用正则改写模型文本，数据库统计结果始终独立呈现。
+        assertEquals("AA 准点率为 95.5%", reply.path("answer").asText());
+        assertTrue(reply.path("facts").path(0).asText().contains("准点率 81.3%"));
     }
 
     @Test
-    void keepsQualitativeAnalysisBesideServerFacts() {
+    void emptyModelAnalysisKeepsFactsAndWarns() {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(onTimeData());
-        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"AA 的整体准点表现较好，延误压力不大。\"}";
+        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"\"}";
 
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
-        assertTrue(reply.path("answer").asText().contains("准点率 81.3%"));
-        assertEquals("AA 的整体准点表现较好，延误压力不大。", reply.path("analysis").asText());
-        assertTrue(reply.path("answer").asText().endsWith("AA 的整体准点表现较好，延误压力不大。"));
+        assertEquals("", reply.path("answer").asText());
+        assertEquals(1, reply.path("facts").size());
+        assertTrue(reply.path("warnings").toString().contains("模型未给出分析"));
     }
 
     @Test

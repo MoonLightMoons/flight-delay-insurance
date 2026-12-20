@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 命令行任务（init、status、sync、verify 与 benchmark），通过
+ * 命令行任务（init、status、rebuild、verify 与 benchmark），通过
  * --policy.rag.command=... 触发，非 Web 方式启动时执行完即退出。
  */
 @Component
@@ -55,16 +55,17 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
                 System.out.println(PolicyRagUtil.json(report));
                 if (!report.path("ok").asBoolean()) throw new IllegalStateException("检索自检未通过，请核对集合、维度与发布结果");
             }
-            case "sync" -> {
+            case "sync", "rebuild" -> {
                 requireConfigured(cfg, "条款发布");
-                Map<String, Object> stats = PolicyRagSync.sync(cfg, apply, catalog.entries());
-                System.out.println(PolicyRagUtil.json(stats));
+                // 知识库只有几十个片段，全量重建比增量比对更简单可靠；sync 保留为同义命令。
+                System.out.println(PolicyRagUtil.json(PolicyRagRebuild.rebuild(cfg, catalog, apply, command)));
             }
             case "benchmark" -> {
                 requireConfigured(cfg, "检索评测");
                 runBenchmark(cfg, catalog);
             }
-            default -> throw new IllegalArgumentException("仅支持 init、status、sync、verify 或 benchmark");
+            default -> throw new IllegalArgumentException(
+                    "仅支持 init、status、rebuild（或同义的 sync）、verify 或 benchmark");
         }
     }
 
@@ -90,7 +91,7 @@ public class PolicyRagCommandRunner implements CommandLineRunner {
         ArrayNode indexes = out.putArray("payloadIndexes");
         info.indexes().stream().sorted().forEach(indexes::add);
         out.put("embeddingModel", cfg.embedding() == null ? null : cfg.embedding().model());
-        out.put("message", "集合已就绪，可执行 --policy.rag.command=sync --policy.rag.apply=true 发布审核条款");
+        out.put("message", "集合已就绪，可执行 --policy.rag.command=rebuild --policy.rag.apply=true 全量发布审核条款");
         return out;
     }
 

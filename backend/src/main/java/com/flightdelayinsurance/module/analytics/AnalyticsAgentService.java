@@ -27,7 +27,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,20 +35,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 精算分析的自然语言入口：模型只在六个只读工具内选择，参数经服务端收敛后交给固定 SQL 模板，
- * 最终数值、图表与告警均来自查询结果，模型回答需通过数值核验。
+ * 统计数值与图表由服务端确定性生成，模型负责引用这些数据做解释，不再对自然语言做正则核验。
  */
 @Service
 @Profile("business")
 public class AnalyticsAgentService {
     private static final Logger LOG = LoggerFactory.getLogger(AnalyticsAgentService.class);
-    private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
     private static final Set<String> STATUS = Set.of("SUCCESS", "NEED_CLARIFICATION");
-    private static final Set<String> DOMAIN_NUMBERS = Set.of("15", "30", "2024", "2025", "2026");
     /** 工具失败分类：参数不明确与查询服务异常需要给用户完全不同的处置建议。 */
     private static final String AMBIGUOUS = "AMBIGUOUS";
     private static final String SERVICE = "SERVICE";
@@ -186,21 +181,12 @@ public class AnalyticsAgentService {
         String answer = reply.path("answer").asText("").strip();
         String clarification = reply.path("clarification").asText("").strip();
         Map<String, Object> last = results.getLast();
-        String analysis = "";
         if ("NEED_CLARIFICATION".equals(status)) {
             if (clarification.isEmpty()) clarification = answer.isEmpty() ? "请补充统计区间、统计对象或指标。" : answer;
             answer = clarification;
         } else {
-            // 统计数值统一由服务端事实给出，模型回答只保留不含数字的定性解释。
-            AgentFacts.Narrative narrative = AgentFacts.qualitative(answer);
-            analysis = narrative.text();
-            if (narrative.dropped()) warnings.add("模型回答中的统计数字已丢弃，数值统一采用服务端指标");
-            if (analysis.isEmpty()) warnings.add("模型未给出可用的定性解释，仅展示服务端指标");
-            else if (!grounded(analysis, results)) {
-                analysis = "";
-                warnings.add("模型定性解释未通过指标级核验，已丢弃");
-            }
-            answer = factsText(analysis, results);
+            // 模型可以引用工具返回的真实数值并做合理推导，这里不再做正则核验或数字剔除。
+            if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
         }
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
         answer = cashDisclosure(answer, last == null ? null : String.valueOf(last.get("tool")));
@@ -209,7 +195,6 @@ public class AnalyticsAgentService {
         out.put("queryId", UUID.randomUUID().toString());
         out.put("status", status);
         out.put("answer", answer);
-        if (!analysis.isEmpty()) out.put("analysis", analysis);
         if (!clarification.isEmpty()) out.put("clarification", clarification);
         out.put("model", settings.model());
         ArrayNode callNodes = out.putArray("toolCalls");
@@ -331,15 +316,17 @@ public class AnalyticsAgentService {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
                 + "规则：\n"
-                + "1. 统计数值由服务端按工具结果统一给出，answer 里不要出现任何具体数字、百分比或金额，"
-                + "只写定性判断（例如“A 航司的准点表现好于 B 航司”）；禁止编造或推算工具结果中没有的结论。\n"
-                + "2. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
+                + "1. 只能依据工具返回的数据作答：可以引用工具返回的真实数值、比例与派生比较，"
+                + "但禁止编造、改写或替换为工具结果中不存在的数字，也不得把不同分组或不同指标的数值互换。\n"
+                + "2. 可以基于工具结果做合理推导与解释，但不得给出无依据的因果归因；"
+                + "归因结论必须有对应工具的归因数据支撑。\n"
+                + "3. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
-                + "3. 历史航班覆盖 2024-01-01 至 2025-12-31（UTC 航班日期，区间不含截止日），今天是 " + today
+                + "4. 历史航班覆盖 2024-01-01 至 2025-12-31（UTC 航班日期，区间不含截止日），今天是 " + today
                 + "。用户未给区间时，默认取覆盖范围内最近 30 天。\n"
-                + "4. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要在定性解释里提示低样本。\n"
-                + "5. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
-                + "6. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"不含数字的中文定性结论\","
+                + "5. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要提示低样本。\n"
+                + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
+                + "7. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"基于工具数据的中文分析\","
                 + "\"clarification\":null 或待补充信息,\"chartType\":\"BAR|LINE|PIE|TABLE\","
                 + "\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
     }
@@ -426,73 +413,8 @@ public class AnalyticsAgentService {
         return parseReply(content, json);
     }
 
-    /** 回答中的每个数字都必须能在工具结果、参数或领域常量中找到，比例数字还要与所声明指标一致。 */
-    static boolean grounded(String answer, List<Map<String, Object>> results) {
-        if (answer == null || answer.isBlank()) return false;
-        Set<String> allowed = new HashSet<>(DOMAIN_NUMBERS);
-        for (Map<String, Object> result : results) {
-            collect(result.get("rows"), allowed);
-            collect(result.get("parameters"), allowed);
-            collect(result.get("rowCount"), allowed);
-            collect(result.get("causeCoverageRate"), allowed);
-            collect(result.get("delayedFlights"), allowed);
-            collect(result.get("causeKnownFlights"), allowed);
-        }
-        // 去掉千分位与全角百分号，“1,234 班”“42.1％”不应被判为未核验。
-        String text = answer.replace('\uFF05', '%').replaceAll("(?<=\\d),(?=\\d)", "");
-        Matcher matcher = NUMBER.matcher(text);
-        while (matcher.find()) {
-            String token = matcher.group();
-            if (token.length() == 4 && token.matches("(19|20)\\d{2}")) continue;
-            if (allowed.contains(plain(token))) continue;
-            return false;
-        }
-        return AgentFacts.metricsMatch(answer, results);
-    }
+    /** 不依赖模型的确定性摘要：区间、行数与首行指标，用于服务端事实为空时兜底展示。 */
 
-    private static void collect(Object value, Set<String> allowed) {
-        if (value == null) return;
-        if (value instanceof Number number) {
-            double parsed = number.doubleValue();
-            if (!Double.isFinite(parsed)) return;
-            allowed.add(plain(BigDecimal.valueOf(parsed).toPlainString()));
-            for (int scale = 0; scale <= 2; scale++)
-                allowed.add(plain(BigDecimal.valueOf(parsed * 100).setScale(scale, RoundingMode.HALF_UP)
-                        .toPlainString()));
-        } else if (value instanceof Map<?, ?> map) {
-            for (Object item : map.values()) collect(item, allowed);
-        } else if (value instanceof Iterable<?> iterable) {
-            for (Object item : iterable) collect(item, allowed);
-        } else if (value instanceof String text && !text.isBlank() && text.length() <= 40) {
-            Matcher matcher = NUMBER.matcher(text);
-            while (matcher.find()) allowed.add(plain(matcher.group()));
-        }
-    }
-
-    private static String plain(String token) {
-        try {
-            return new BigDecimal(token).stripTrailingZeros().toPlainString();
-        } catch (NumberFormatException e) {
-            return token;
-        }
-    }
-
-    /** 答案主体只使用服务端计算的事实，模型提供的定性解释附在后面，指标名与数值不可能错配。 */
-    static String factsText(String analysis, List<Map<String, Object>> results) {
-        List<String> facts = AgentFacts.conclusions(results, 5);
-        StringBuilder text = new StringBuilder();
-        if (facts.isEmpty()) text.append(summary(results));
-        else text.append(String.join("；", facts)).append("。以上数值由服务端按固定模板计算。");
-        if (analysis != null && !analysis.isEmpty()) text.append(' ').append(analysis);
-        return text.toString();
-    }
-
-    /** 回退答案：只用服务端事实，不拼接模型文本。 */
-    static String factsAnswer(List<Map<String, Object>> results) {
-        return factsText("", results);
-    }
-
-    /** 不依赖模型的确定性摘要：区间、行数与首行指标。 */
     @SuppressWarnings("unchecked")
     static String summary(List<Map<String, Object>> results) {
         if (results.isEmpty()) return "未获得可用的统计结果，请补充统计区间或统计对象。";

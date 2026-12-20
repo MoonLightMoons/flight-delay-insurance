@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 精算 Agent 的工具白名单、参数收敛、图表生成、数值核验与确定性摘要回归。 */
+/** 精算 Agent 的工具白名单、参数收敛、图表生成与服务端确定性事实回归。 */
 class AnalyticsAgentTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -89,77 +89,6 @@ class AnalyticsAgentTest {
     }
 
     @Test
-    void answerGuardAcceptsOnlyNumbersFromResults() {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool", ReportSql.ON_TIME);
-        data.put("rowCount", 2);
-        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
-        data.put("rows", List.of(row("carrierCode", "AA", "onTimeRate", 0.8125)));
-        List<Map<String, Object>> results = List.of(data);
-        assertTrue(AnalyticsAgentService.grounded("2025-01-01 至 2025-02-01 共 2 行，AA 准点率 81.3%", results));
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率为 95.5%", results));
-        assertFalse(AnalyticsAgentService.grounded("", results));
-    }
-
-    @Test
-    void metricsMustMatchDeclaredIndicator() {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("carrierCode", "AA");
-        row.put("totalFlights", 100);
-        row.put("onTimeRate", 0.8);
-        row.put("delayRate", 0.2);
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool", ReportSql.ON_TIME);
-        data.put("rowCount", 1);
-        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
-        data.put("rows", List.of(row));
-        List<Map<String, Object>> results = List.of(data);
-
-        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80%，延误率 20%", results));
-        assertTrue(AnalyticsAgentService.grounded("AA 准点率为 80%，到达延误率为 20%", results));
-        // 两个比例数字都在允许集合内，指标互换只能被指标级核验拦下。
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率 20%，延误率 80%", results));
-        assertFalse(AnalyticsAgentService.grounded("AA 到达延误率 80%", results));
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率 81%", results));
-    }
-
-    @Test
-    void percentageUnitMistakeIsRejected() {
-        List<Map<String, Object>> results = onTimeData();
-        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80%", results));
-        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80.0%", results));
-        // 实际 80%，写成 0.8% 属于单位错误，不能再靠原始比例写法蒙过去。
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率 0.8%", results));
-        assertFalse(AnalyticsAgentService.grounded("AA 延误率 0.2%", results));
-    }
-
-    @Test
-    void crossCarrierValueSwapIsRejected() {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool", ReportSql.ON_TIME);
-        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
-        data.put("rows", List.of(carrierRow("AA", 0.8125, 0.1875, 16),
-                carrierRow("UA", 0.75, 0.25, 20)));
-        List<Map<String, Object>> results = List.of(data);
-        assertTrue(AnalyticsAgentService.grounded("AA 准点率 81.3%，UA 准点率 75%", results));
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率 75%，UA 准点率 81.3%", results));
-        // 句子里只有一个分组时，另一个分组的数值也不能借用。
-        assertFalse(AnalyticsAgentService.grounded("AA 准点率 75%", results));
-    }
-
-    @Test
-    void narrativeKeepsOnlyQualitativeText() {
-        AgentFacts.Narrative mixed = AgentFacts.qualitative("AA 的整体准点表现较好，准点率 81.3%。延误主要由天气导致。");
-        assertTrue(mixed.dropped());
-        assertFalse(mixed.text().contains("81.3"));
-        assertTrue(mixed.text().contains("AA 的整体准点表现较好"));
-        assertTrue(mixed.text().contains("延误主要由天气导致"));
-        AgentFacts.Narrative clean = AgentFacts.qualitative("AA 的整体准点表现优于 UA。");
-        assertFalse(clean.dropped());
-        assertEquals("AA 的整体准点表现优于 UA。", clean.text());
-    }
-
-    @Test
     void serverFactsCoverCountsAmountsAndMinutes() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("route", "PEK→SHA");
@@ -180,17 +109,6 @@ class AnalyticsAgentTest {
     }
 
     @Test
-    void answerBodyIsServerFactsPlusQualitativeAnalysis() {
-        List<Map<String, Object>> results = onTimeData();
-        String answer = AnalyticsAgentService.factsText("AA 的整体准点表现较好。", results);
-        assertTrue(answer.contains("准点率 80%"));
-        assertTrue(answer.contains("以上数值由服务端按固定模板计算"));
-        assertTrue(answer.endsWith("AA 的整体准点表现较好。"));
-        // 没有定性解释时只展示服务端事实，不拼接任何模型文本。
-        assertEquals(AnalyticsAgentService.factsAnswer(results), AnalyticsAgentService.factsText("", results));
-    }
-
-    @Test
     void serverFactsCarryIndicatorNamesAndValues() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("route", "PEK→SHA");
@@ -208,7 +126,6 @@ class AnalyticsAgentTest {
         assertTrue(facts.getFirst().contains("PEK→SHA"));
         assertTrue(facts.getFirst().contains("到达延误率 42.1%"));
         assertTrue(facts.getFirst().contains("有效样本 1,234 班"));
-        assertTrue(AnalyticsAgentService.grounded(facts.getFirst(), List.of(data)));
     }
 
     @Test
@@ -239,23 +156,13 @@ class AnalyticsAgentTest {
     }
 
     @Test
-    void replyParserAcceptsFencesAndPlainText() {        ObjectNode parsed = AnalyticsAgentService.parseReply(
+    void replyParserAcceptsFencesAndPlainText() {
+        ObjectNode parsed = AnalyticsAgentService.parseReply(
                 "```json\n{\"status\":\"NEED_CLARIFICATION\",\"answer\":\"请补充区间\"}\n```", JSON);
         assertEquals("NEED_CLARIFICATION", parsed.path("status").asText());
         ObjectNode plain = AnalyticsAgentService.parseReply("没有可用数据", JSON);
         assertEquals("SUCCESS", plain.path("status").asText());
         assertEquals("没有可用数据", plain.path("answer").asText());
-    }
-
-    @Test
-    void groundedAcceptsThousandsSeparatorsAndFullWidthPercent() {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool", ReportSql.ON_TIME);
-        data.put("rowCount", 1234);
-        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
-        data.put("rows", List.of(row("carrierCode", "AA", "onTimeRate", 0.8125)));
-        assertTrue(AnalyticsAgentService.grounded("共 1,234 班，AA 准点率 81.3％", List.of(data)));
-        assertFalse(AnalyticsAgentService.grounded("共 1,234 班，AA 准点率 81.3％", List.of()));
     }
 
     @Test
@@ -293,29 +200,6 @@ class AnalyticsAgentTest {
         env.put("analytics-agent.roles", "ADMIN");
         env.put("analytics-agent.max-tool-calls", "6");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
-    }
-
-    private static List<Map<String, Object>> onTimeData() {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool", ReportSql.ON_TIME);
-        data.put("rowCount", 1);
-        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
-        data.put("rows", List.of(carrierRow("AA", 0.8, 0.2, 100)));
-        data.put("columns", List.of(column("carrierCode", "航司", "string"),
-                column("onTimeRate", "准点率", "比例"),
-                column("delayRate", "到达延误率", "比例"),
-                column("totalFlights", "航班总数", "班")));
-        return List.of(data);
-    }
-
-    private static Map<String, Object> carrierRow(String code, double onTime, double delay, int flights) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("carrierCode", code);
-        row.put("totalFlights", flights);
-        row.put("eligibleFlights", flights);
-        row.put("onTimeRate", onTime);
-        row.put("delayRate", delay);
-        return row;
     }
 
     private static Map<String, Object> row(String key, Object value, String metric, Object number) {

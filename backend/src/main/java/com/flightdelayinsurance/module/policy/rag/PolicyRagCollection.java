@@ -48,11 +48,16 @@ public final class PolicyRagCollection {
     private PolicyRagCollection() {
     }
 
-    /** 读取集合元数据；集合不存在时返回 exists=false，不创建任何对象。 */
+    /** 读取配置中集合（可能是别名）的元数据；集合不存在时返回 exists=false，不创建任何对象。 */
     public static Info inspect(PolicyRagSettings cfg) {
+        return inspect(cfg, cfg.collection());
+    }
+
+    /** 读取指定集合的元数据；全量重建需要在暂存集合上做同样的结构核对。 */
+    static Info inspect(PolicyRagSettings cfg, String collection) {
         JsonNode result;
         try {
-            result = PolicyRagQdrant.call(cfg, false, "", null, "GET");
+            result = PolicyRagQdrant.call(cfg, false, collection, "", null, "GET");
         } catch (PolicyRagException e) {
             if (e.status() != null && e.status() == 404) return new Info(false, null, null, null, null, null, Set.of());
             throw e;
@@ -85,7 +90,7 @@ public final class PolicyRagCollection {
         if (current.size() == null)
             throw new PolicyRagException("集合缺少 " + DENSE + " 命名向量，请使用独立的投保知识库集合");
         requireCompatible(current);
-        ensureIndexes(cfg, current.indexes());
+        ensureIndexes(cfg, cfg.collection(), current.indexes());
         return current;
     }
 
@@ -100,17 +105,31 @@ public final class PolicyRagCollection {
 
     /** 创建集合与索引；调用方已确认集合不存在并拿到向量维度。 */
     static int create(PolicyRagSettings cfg, int size) {
-        PolicyRagQdrant.call(cfg, true, "", createBody(size), "PUT");
-        for (String field : KEYWORD_FIELDS) createIndex(cfg, field, false);
-        for (String field : INTEGER_FIELDS) createIndex(cfg, field, true);
+        return create(cfg, cfg.collection(), size);
+    }
+
+    static int create(PolicyRagSettings cfg, String collection, int size) {
+        PolicyRagQdrant.call(cfg, true, collection, "", createBody(size), "PUT");
+        for (String field : KEYWORD_FIELDS) createIndex(cfg, collection, field, false);
+        for (String field : INTEGER_FIELDS) createIndex(cfg, collection, field, true);
         return size;
     }
 
-    static void ensureIndexes(PolicyRagSettings cfg, Set<String> existing) {
+    /** 删除集合；不存在时视为已清理，保持命令可重复执行。 */
+    static void delete(PolicyRagSettings cfg, String collection) {
+        try {
+            PolicyRagQdrant.call(cfg, true, collection, "", null, "DELETE");
+        } catch (PolicyRagException e) {
+            if (e.status() != null && e.status() == 404) return;
+            throw e;
+        }
+    }
+
+    static void ensureIndexes(PolicyRagSettings cfg, String collection, Set<String> existing) {
         for (String field : KEYWORD_FIELDS)
-            if (!existing.contains(field)) createIndex(cfg, field, false);
+            if (!existing.contains(field)) createIndex(cfg, collection, field, false);
         for (String field : INTEGER_FIELDS)
-            if (!existing.contains(field)) createIndex(cfg, field, true);
+            if (!existing.contains(field)) createIndex(cfg, collection, field, true);
     }
 
     static ObjectNode createBody(int size) {
@@ -148,6 +167,14 @@ public final class PolicyRagCollection {
         out.put("configured", cfg.configured());
         out.put("chatConfigured", cfg.chatConfigured());
         out.put("collection", cfg.collection());
+        // 稳定名字通常是别名，重建后指向新的物理集合；把真实指向一并输出，便于确认切换结果。
+        try {
+            String target = PolicyRagAlias.target(cfg, cfg.collection());
+            out.put("alias", target != null);
+            out.put("activeCollection", target == null ? cfg.collection() : target);
+        } catch (RuntimeException e) {
+            out.put("alias", false);
+        }
         out.put("embeddingModel", cfg.embedding() == null ? null : cfg.embedding().model());
         out.put("chatModel", cfg.chat() == null ? null : cfg.chat().model());
         out.put("profile", cfg.fingerprint());
@@ -204,7 +231,7 @@ public final class PolicyRagCollection {
                         indexesComplete, chunks));
             } else {
                 out.put("ready", false);
-                out.put("error", "集合不存在，请先执行 --policy.rag.command=init");
+                out.put("error", "集合不存在，请先执行 --policy.rag.command=init 或全量重建 rebuild");
             }
         } catch (RuntimeException e) {
             out.put("reachable", false);
@@ -214,8 +241,8 @@ public final class PolicyRagCollection {
         return out;
     }
 
-    private static void createIndex(PolicyRagSettings cfg, String field, boolean integer) {
-        PolicyRagQdrant.call(cfg, true, "/index?wait=true", indexBody(field, integer), "PUT");
+    private static void createIndex(PolicyRagSettings cfg, String collection, String field, boolean integer) {
+        PolicyRagQdrant.call(cfg, true, collection, "/index?wait=true", indexBody(field, integer), "PUT");
     }
 
     /**
@@ -223,10 +250,14 @@ public final class PolicyRagCollection {
      * 逐条比对 ID 与摘要，并统计旧指纹残留与多余片段，避免新旧数据共存或只发布一部分时误判就绪。
      */
     static Chunks chunks(PolicyRagSettings cfg, PolicyClauseCatalog catalog) {
+        return chunks(cfg, catalog, cfg.collection());
+    }
+
+    static Chunks chunks(PolicyRagSettings cfg, PolicyClauseCatalog catalog, String collection) {
         Map<String, String> expected = new LinkedHashMap<>();
         for (PolicyPieces.Piece piece : PolicyPieces.pieces(catalog.entries(), cfg.fingerprint()))
             expected.put(piece.id(), piece.digest());
-        return compare(expected, scroll(cfg), cfg.fingerprint());
+        return compare(expected, scroll(cfg, collection), cfg.fingerprint());
     }
 
     static Chunks compare(Map<String, String> expected, List<Stored> stored, String fingerprint) {
@@ -255,6 +286,10 @@ public final class PolicyRagCollection {
 
     /** 分页读取全部片段的 id、摘要与指纹，单页上限 256 条。 */
     static List<Stored> scroll(PolicyRagSettings cfg) {
+        return scroll(cfg, cfg.collection());
+    }
+
+    static List<Stored> scroll(PolicyRagSettings cfg, String collection) {
         List<Stored> out = new ArrayList<>();
         JsonNode offset = null;
         for (int page = 0; page < 100; page++) {
@@ -263,7 +298,7 @@ public final class PolicyRagCollection {
             body.putArray("with_payload").add("profile").add("digest");
             body.put("with_vector", false);
             if (offset != null && !offset.isNull()) body.set("offset", offset);
-            JsonNode result = PolicyRagQdrant.call(cfg, false, "/points/scroll", body, "POST");
+            JsonNode result = PolicyRagQdrant.call(cfg, false, collection, "/points/scroll", body, "POST");
             JsonNode points = result == null ? null : result.path("points");
             if (points == null || !points.isArray() || points.isEmpty()) break;
             for (JsonNode point : points) {
@@ -292,13 +327,13 @@ public final class PolicyRagCollection {
         if (chunks.expected() <= 0) reasons.add("条款清单没有可发布的片段，请检查 docs/ai/clauses.json");
         if (chunks.missing() > 0)
             reasons.add("缺少 " + chunks.missing() + " 个当前条款片段（" + sample(chunks.missingIds())
-                    + "），请执行 sync --policy.rag.apply=true");
+                    + "），请执行 rebuild --policy.rag.apply=true 全量重建");
         if (chunks.digestMismatch() > 0)
-            reasons.add("有 " + chunks.digestMismatch() + " 个片段摘要与审核条款不一致，请重新发布");
+            reasons.add("有 " + chunks.digestMismatch() + " 个片段摘要与审核条款不一致，请全量重建");
         if (chunks.stale() > 0)
-            reasons.add("集合中有 " + chunks.stale() + " 个旧指纹片段，请切换到新模型后重新发布或清理旧数据");
+            reasons.add("集合中有 " + chunks.stale() + " 个旧指纹片段（旧 Embedding 模型或旧条款残留），请全量重建");
         if (chunks.unexpected() > 0)
-            reasons.add("集合中有 " + chunks.unexpected() + " 个条款清单之外的片段，请清理后重新发布");
+            reasons.add("集合中有 " + chunks.unexpected() + " 个条款清单之外的片段，请全量重建");
         if (!dimensionMatches) reasons.add("向量维度与当前 Embedding 模型不一致，请更换集合或重新发布");
         if (!distanceOk) reasons.add("距离类型应为 " + DISTANCE);
         if (!sparseOk) reasons.add("缺少 " + SPARSE + " 稀疏向量（" + SPARSE_MODIFIER + "）");
