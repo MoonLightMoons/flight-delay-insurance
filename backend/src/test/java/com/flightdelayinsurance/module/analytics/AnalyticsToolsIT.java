@@ -32,6 +32,8 @@ class AnalyticsToolsIT {
                     ReportSql.WEATHER, ReportSql.CASH)) {
                 Map<String, String> parameters = new HashMap<>(base);
                 if (ReportSql.SEARCH.equals(tool)) parameters.put("limit", "5");
+                // 结算模板要求币种必填且只接受 CNY，工具契约与后端校验保持一致。
+                if (ReportSql.CASH.equals(tool)) parameters.put("currency", "CNY");
                 Map<String, Object> data = queries.execute(tool, parameters);
                 assertNotNull(data.get("columns"), tool + " 缺少列定义");
                 assertTrue(((Number) data.get("rowCount")).intValue() >= 0);

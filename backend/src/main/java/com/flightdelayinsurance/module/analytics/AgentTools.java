@@ -80,10 +80,10 @@ final class AgentTools {
                     new Schema()
                             .text("dateFrom", "结算开始日期，含当天，YYYY-MM-DD")
                             .text("dateTo", "结算截止日期，不含，YYYY-MM-DD")
-                            .choice("currency", "币种，仅支持 CNY", "CNY")
+                            .choice("currency", "币种，必填且仅支持 CNY", "CNY")
                             .choice("groupBy", "分组维度，默认 MONTH", "MONTH", "DAY")
                             .integer("limit", "分组数量上限，默认 100", 1, 100)
-                            .required("dateFrom", "dateTo").done()));
+                            .required("dateFrom", "dateTo", "currency").done()));
 
     private AgentTools() {
     }

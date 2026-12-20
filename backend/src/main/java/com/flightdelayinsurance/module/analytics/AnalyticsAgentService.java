@@ -50,6 +50,12 @@ public class AnalyticsAgentService {
     private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
     private static final Set<String> STATUS = Set.of("SUCCESS", "NEED_CLARIFICATION");
     private static final Set<String> DOMAIN_NUMBERS = Set.of("15", "30", "2024", "2025", "2026");
+    /** 工具失败分类：参数不明确与查询服务异常需要给用户完全不同的处置建议。 */
+    private static final String AMBIGUOUS = "AMBIGUOUS";
+    private static final String SERVICE = "SERVICE";
+    private static final String CLARIFY_HINT = "统计条件不完整或参数不被接受，请补充日期区间、统计对象与指标，"
+            + "例如“2025 年各航司准点率”。";
+    private static final String NO_DATA_HINT = "所选区间与筛选条件下没有匹配的历史航班记录，请调整日期区间或筛选条件。";
     private static final int CONTEXT_ROWS = 20;
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
@@ -111,6 +117,7 @@ public class AnalyticsAgentService {
         messages.add(message("user", question));
         List<Map<String, Object>> calls = new ArrayList<>();
         List<Map<String, Object>> results = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
         Set<String> warnings = new LinkedHashSet<>();
         String content = null;
 
@@ -148,16 +155,26 @@ public class AnalyticsAgentService {
                     warnings.addAll(strings(data.get("warnings")));
                     messages.add(toolMessage(callId, toolContent(data)));
                 } catch (BusinessException e) {
+                    String type = e.getStatus() == HttpStatus.BAD_REQUEST ? AMBIGUOUS : SERVICE;
                     record.put("error", e.getMessage());
+                    record.put("errorType", type);
+                    record.put("arguments", call.path("function").path("arguments").asText(""));
                     calls.add(record);
+                    failures.add(type);
                     messages.add(toolMessage(callId, error(e.getMessage())));
                 } catch (IOException e) {
                     record.put("error", "工具参数不是合法 JSON");
+                    record.put("errorType", AMBIGUOUS);
                     calls.add(record);
+                    failures.add(AMBIGUOUS);
                     messages.add(toolMessage(callId, error("工具参数不是合法 JSON")));
                 }
             }
         }
+        // 没有任何可用查询结果时不消耗第二次模型调用：统计结论必须来自服务端固定模板。
+        List<Map<String, Object>> usable = results.stream().filter(AgentFacts::hasRows).toList();
+        if (usable.isEmpty()) return noResult(calls, failures, start);
+        results = usable;
         if (content == null || content.isBlank()) {
             messages.add(message("user", "请直接输出最终结论，不要再调用工具。"));
             content = chat(messages, false, true).path("choices").path(0).path("message").path("content").asText("");
@@ -168,21 +185,16 @@ public class AnalyticsAgentService {
         if (!STATUS.contains(status)) status = "SUCCESS";
         String answer = reply.path("answer").asText("").strip();
         String clarification = reply.path("clarification").asText("").strip();
-        Map<String, Object> last = results.isEmpty() ? null : results.getLast();
-        if (results.isEmpty()) {
-            status = "NEED_CLARIFICATION";
-            if (clarification.isEmpty()) clarification = answer.isEmpty()
-                    ? "请补充统计区间、统计对象或指标，例如“2025 年各航司准点率”。" : answer;
-            answer = clarification;
-        } else if ("NEED_CLARIFICATION".equals(status)) {
+        Map<String, Object> last = results.getLast();
+        if ("NEED_CLARIFICATION".equals(status)) {
             if (clarification.isEmpty()) clarification = answer.isEmpty() ? "请补充统计区间、统计对象或指标。" : answer;
             answer = clarification;
         } else if (answer.isEmpty()) {
-            answer = summary(results);
-            warnings.add("模型未返回结论，已使用服务端摘要");
+            answer = factsAnswer(results);
+            warnings.add("模型未返回结论，已改为服务端指标摘要");
         } else if (!grounded(answer, results)) {
-            answer = summary(results);
-            warnings.add("模型回答含未能核验的数值，已改为服务端摘要");
+            answer = factsAnswer(results);
+            warnings.add("模型回答未通过指标级核验，已改为服务端指标摘要");
         }
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
         answer = cashDisclosure(answer, last == null ? null : String.valueOf(last.get("tool")));
@@ -197,6 +209,9 @@ public class AnalyticsAgentService {
         for (Map<String, Object> call : calls) callNodes.add(json.valueToTree(call));
         ArrayNode resultNodes = out.putArray("results");
         for (Map<String, Object> result : results) resultNodes.add(json.valueToTree(result));
+        // 关键指标始终由服务端按固定模板给出，前端可直接展示，不依赖模型表述。
+        ArrayNode factNodes = out.putArray("facts");
+        AgentFacts.conclusions(results, 5).forEach(factNodes::add);
         if (last != null) {
             out.set("chart", AgentChart.build(String.valueOf(last.get("tool")), rowsOf(last),
                     columnsOf(last), preference, reply.path("categoryKey").asText(null),
@@ -210,6 +225,38 @@ public class AnalyticsAgentService {
         for (String warning : warnings) warnNodes.add(warning);
         out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
         LOG.info("精算问答 {} 工具 {} 次 状态 {} {} ms", out.path("queryId").asText(), calls.size(), status,
+                out.path("latencyMs").asLong());
+        return out;
+    }
+
+    /**
+     * 没有任何有效查询结果时的统一出口：参数不明确与查询无结果都由服务端给出提示，
+     * 一律不采用模型生成的具体数值；全部工具都是服务异常时直接 503，交前端回退受控接口。
+     */
+    private ObjectNode noResult(List<Map<String, Object>> calls, List<String> failures, long start) {
+        long succeeded = calls.stream().filter(call -> !call.containsKey("error")).count();
+        if (succeeded > 0) return noResultReply("NEED_CLARIFICATION", NO_DATA_HINT, calls, start);
+        if (failures.contains(AMBIGUOUS)) return noResultReply("NEED_CLARIFICATION", CLARIFY_HINT, calls, start);
+        if (!failures.isEmpty())
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "分析从库查询失败，请稍后重试或改用受控统计接口");
+        return noResultReply("NEED_CLARIFICATION", CLARIFY_HINT, calls, start);
+    }
+
+    private ObjectNode noResultReply(String status, String message, List<Map<String, Object>> calls, long start) {
+        ObjectNode out = json.createObjectNode();
+        out.put("queryId", UUID.randomUUID().toString());
+        out.put("status", status);
+        out.put("answer", message);
+        out.put("clarification", message);
+        out.put("model", settings.model());
+        ArrayNode callNodes = out.putArray("toolCalls");
+        for (Map<String, Object> call : calls) callNodes.add(json.valueToTree(call));
+        out.putArray("results");
+        out.putArray("facts");
+        out.put("rowCount", 0);
+        out.putArray("warnings").add("本次没有任何可用的统计结果，已跳过模型结论");
+        out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
+        LOG.info("精算问答 {} 无可用结果 状态 {} {} ms", out.path("queryId").asText(), status,
                 out.path("latencyMs").asLong());
         return out;
     }
@@ -277,7 +324,8 @@ public class AnalyticsAgentService {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
                 + "规则：\n"
-                + "1. 只能使用工具返回的数据作答，禁止编造或推算工具结果中没有的数值。\n"
+                + "1. 只能使用工具返回的数据作答，禁止编造或推算工具结果中没有的数值；"
+                + "指标名称必须与返回列一一对应，不得把准点率与延误率互换，也不得把某个分组的数值写成另一个分组。\n"
                 + "2. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
                 + "3. 历史航班覆盖 2024-01-01 至 2025-12-31（UTC 航班日期，区间不含截止日），今天是 " + today
@@ -371,7 +419,7 @@ public class AnalyticsAgentService {
         return parseReply(content, json);
     }
 
-    /** 回答中的每个数字都必须能在工具结果、参数或领域常量中找到，否则改用服务端摘要。 */
+    /** 回答中的每个数字都必须能在工具结果、参数或领域常量中找到，比例数字还要与所声明指标一致。 */
     static boolean grounded(String answer, List<Map<String, Object>> results) {
         if (answer == null || answer.isBlank()) return false;
         Set<String> allowed = new HashSet<>(DOMAIN_NUMBERS);
@@ -392,7 +440,7 @@ public class AnalyticsAgentService {
             if (allowed.contains(plain(token))) continue;
             return false;
         }
-        return true;
+        return AgentFacts.metricsMatch(answer, results);
     }
 
     private static void collect(Object value, Set<String> allowed) {
@@ -420,6 +468,13 @@ public class AnalyticsAgentService {
         } catch (NumberFormatException e) {
             return token;
         }
+    }
+
+    /** 回退答案只使用服务端计算的事实，保证指标名与数值不可能错配。 */
+    static String factsAnswer(List<Map<String, Object>> results) {
+        List<String> facts = AgentFacts.conclusions(results, 5);
+        if (facts.isEmpty()) return summary(results);
+        return String.join("；", facts) + "。以上指标由服务端按固定模板计算，模型仅负责解释。";
     }
 
     /** 不依赖模型的确定性摘要：区间、行数与首行指标。 */

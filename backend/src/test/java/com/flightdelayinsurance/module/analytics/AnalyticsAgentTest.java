@@ -1,6 +1,7 @@
 package com.flightdelayinsurance.module.analytics;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flightdelayinsurance.common.exception.BusinessException;
 import com.flightdelayinsurance.module.system.Actor;
@@ -12,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -97,6 +99,63 @@ class AnalyticsAgentTest {
         assertTrue(AnalyticsAgentService.grounded("2025-01-01 至 2025-02-01 共 2 行，AA 准点率 81.3%", results));
         assertFalse(AnalyticsAgentService.grounded("AA 准点率为 95.5%", results));
         assertFalse(AnalyticsAgentService.grounded("", results));
+    }
+
+    @Test
+    void metricsMustMatchDeclaredIndicator() {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("carrierCode", "AA");
+        row.put("totalFlights", 100);
+        row.put("onTimeRate", 0.8);
+        row.put("delayRate", 0.2);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.ON_TIME);
+        data.put("rowCount", 1);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("rows", List.of(row));
+        List<Map<String, Object>> results = List.of(data);
+
+        assertTrue(AnalyticsAgentService.grounded("AA 准点率 80%，延误率 20%", results));
+        assertTrue(AnalyticsAgentService.grounded("AA 准点率为 80%，到达延误率为 20%", results));
+        // 两个比例数字都在允许集合内，指标互换只能被指标级核验拦下。
+        assertFalse(AnalyticsAgentService.grounded("AA 准点率 20%，延误率 80%", results));
+        assertFalse(AnalyticsAgentService.grounded("AA 到达延误率 80%", results));
+        assertFalse(AnalyticsAgentService.grounded("AA 准点率 81%", results));
+    }
+
+    @Test
+    void serverFactsCarryIndicatorNamesAndValues() {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("route", "PEK→SHA");
+        row.put("eligibleFlights", 1234);
+        row.put("delayRate", 0.4213);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.DELAY);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("rows", List.of(row));
+        data.put("columns", List.of(column("delayRate", "到达延误率", "比例"),
+                column("eligibleFlights", "有效样本", "班")));
+        List<String> facts = AgentFacts.conclusions(List.of(data), 5);
+        assertEquals(1, facts.size());
+        assertTrue(facts.getFirst().contains("2025-01-01 至 2025-02-01"));
+        assertTrue(facts.getFirst().contains("PEK→SHA"));
+        assertTrue(facts.getFirst().contains("到达延误率 42.1%"));
+        assertTrue(facts.getFirst().contains("有效样本 1,234 班"));
+        assertTrue(AnalyticsAgentService.grounded(facts.getFirst(), List.of(data)));
+    }
+
+    @Test
+    void settlementToolRequiresCurrencyUpfront() throws Exception {
+        ObjectNode cash = AgentTools.byName(ReportSql.CASH).wire();
+        ArrayNode required = (ArrayNode) cash.path("function").path("parameters").path("required");
+        assertTrue(required.toString().contains("currency"));
+
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put("dateFrom", "2025-01-01");
+        parameters.put("dateTo", "2025-02-01");
+        assertThrows(BusinessException.class, () -> new ReportSql(parameters).plan(ReportSql.CASH));
+        parameters.put("currency", "CNY");
+        assertNotNull(new ReportSql(parameters).plan(ReportSql.CASH));
     }
 
     @Test

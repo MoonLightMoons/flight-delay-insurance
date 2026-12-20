@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -39,6 +40,8 @@ class AnalyticsAgentFlowTest {
     private final AtomicInteger chats = new AtomicInteger();
     private final List<JsonNode> requests = new ArrayList<>();
     private volatile String finalAnswer = GOOD_ANSWER;
+    private volatile String stubTool = ReportSql.ON_TIME;
+    private volatile String stubArguments = "{\"dateFrom\":\"2025-01-01\",\"dateTo\":\"2025-02-01\",\"limit\":10}";
 
     @BeforeEach
     void start() throws IOException {
@@ -57,8 +60,8 @@ class AnalyticsAgentFlowTest {
                 call.put("id", "call-1");
                 call.put("type", "function");
                 ObjectNode function = call.putObject("function");
-                function.put("name", ReportSql.ON_TIME);
-                function.put("arguments", "{\"dateFrom\":\"2025-01-01\",\"dateTo\":\"2025-02-01\",\"limit\":10}");
+                function.put("name", stubTool);
+                function.put("arguments", stubArguments);
             } else {
                 message.put("content", finalAnswer);
             }
@@ -115,7 +118,7 @@ class AnalyticsAgentFlowTest {
         assertEquals("SUCCESS", reply.path("status").asText());
         assertFalse(reply.path("answer").asText().contains("95.5"));
         assertTrue(reply.path("answer").asText().contains("81.3%"));
-        assertTrue(reply.path("warnings").toString().contains("未能核验"));
+        assertTrue(reply.path("warnings").toString().contains("指标级核验"));
     }
 
     @Test
@@ -129,10 +132,72 @@ class AnalyticsAgentFlowTest {
         assertEquals(0, chats.get());
     }
 
+    @Test
+    void failedToolNeverLeaksModelStatistics() {
+        stubTool = ReportSql.CASH;
+        stubArguments = "{\"dateFrom\":\"2025-01-01\",\"dateTo\":\"2025-02-01\"}";
+        AnalyticsQueries queries = mock(AnalyticsQueries.class);
+        when(queries.configured()).thenReturn(true);
+        when(queries.execute(eq(ReportSql.CASH), anyMap()))
+                .thenThrow(new BusinessException(HttpStatus.BAD_REQUEST, "仅支持 CNY"));
+        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"赔付比 45.6%，涉及 1234 笔\"}";
+
+        ObjectNode reply = service(queries).ask("结算赔付比", "AUTO");
+
+        assertEquals("NEED_CLARIFICATION", reply.path("status").asText());
+        assertFalse(reply.path("answer").asText().contains("45.6"));
+        assertFalse(reply.path("answer").asText().contains("1234"));
+        assertEquals(0, reply.path("facts").size());
+        assertEquals("AMBIGUOUS", reply.path("toolCalls").path(0).path("errorType").asText());
+        // 模型可以再试一次，但失败后仍不得把它的数字带进回答。
+        assertEquals(2, chats.get());
+    }
+
+    @Test
+    void emptyResultExplainsWithoutAnyNumbers() {
+        AnalyticsQueries queries = mock(AnalyticsQueries.class);
+        when(queries.configured()).thenReturn(true);
+        when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(emptyData());
+        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"AA 准点率 0%\"}";
+
+        ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
+
+        assertEquals("NEED_CLARIFICATION", reply.path("status").asText());
+        assertTrue(reply.path("answer").asText().contains("没有匹配"));
+        assertFalse(reply.path("answer").asText().matches(".*\\d.*"));
+        assertEquals(0, reply.path("rowCount").asInt());
+    }
+
+    @Test
+    void allToolFailuresSurfaceAsUnavailable() {
+        AnalyticsQueries queries = mock(AnalyticsQueries.class);
+        when(queries.configured()).thenReturn(true);
+        when(queries.execute(eq(ReportSql.ON_TIME), anyMap()))
+                .thenThrow(new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "从库不可用"));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service(queries).ask("2025 年 1 月各航司准点率", "AUTO"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatus());
+        assertEquals(2, chats.get());
+    }
+
     private AnalyticsAgentService service(AnalyticsQueries queries) {
         AgentSettings settings = new AgentSettings("http://127.0.0.1:" + server.getAddress().getPort(), null,
                 "stub-agent", 8000, 3, 0, java.util.Set.of(com.flightdelayinsurance.module.system.Actor.ADMIN));
         return new AnalyticsAgentService(queries, JSON, settings);
+    }
+
+    private static Map<String, Object> emptyData() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tool", ReportSql.ON_TIME);
+        data.put("parameters", Map.of("dateFrom", "2025-01-01", "dateTo", "2025-02-01"));
+        data.put("dataAsOf", "2026-12-19T16:30:00Z");
+        data.put("rowCount", 0);
+        data.put("truncated", false);
+        data.put("rows", List.of());
+        data.put("warnings", List.of("该范围没有匹配记录"));
+        data.put("columns", List.of());
+        return data;
     }
 
     private static Map<String, Object> onTimeData() {

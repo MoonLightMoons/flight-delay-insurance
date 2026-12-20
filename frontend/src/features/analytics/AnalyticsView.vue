@@ -8,7 +8,7 @@ import PageHeader from '../../components/PageHeader.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import Feedback from '../../components/Feedback.vue'
 const from=ref('2025-12-01'),to=ref('2026-01-01'),group=ref('CARRIER'),rates=ref<Rate[]>([]),routes=ref<Rate[]>([]),causes=ref<CauseReport>()
-const loading=ref(false),error=ref(''),question=ref(''),asking=ref(false),answer=ref<AgentReply>(),agentError=ref('')
+const loading=ref(false),error=ref(''),question=ref(''),asking=ref(false),answer=ref<AgentReply>(),agentError=ref(''),agentNotice=ref('')
 const rateTruncated=ref(false)
 const localTest=import.meta.env.VITE_LOCAL_TEST==='true'
 const cashFrom=ref(dateOffset(-30)),cashTo=ref(dateOffset(1)),minSample=ref(demoMode||localTest?1:30)
@@ -64,18 +64,20 @@ function chartValue(value:number|null|undefined){
   return String(value)
 }
 function chartWidth(value:number|null|undefined){return !value?'0%':Math.min(100,Math.abs(value)/chartMax.value*100)+'%'}
-async function ask(){if(!question.value.trim()||asking.value)return;asking.value=true;answer.value=undefined;toolResult.value=undefined;agentError.value='';try{
-  if(isBusiness.value){
+async function ask(){if(!question.value.trim()||asking.value)return;asking.value=true;answer.value=undefined;toolResult.value=undefined;agentError.value='';agentNotice.value='';try{
+  // 显式选定工具时直连受控接口，页面上的日期与筛选条件不会被模型忽略；仅“根据问题匹配统计”才交给自然语言入口。
+  if(isBusiness.value&&toolChoice.value==='AUTO'){
     try{
       answer.value=await write<AgentReply>('/analytics/agent/queries','POST',{question:question.value.trim(),chartPreference:'AUTO'})
       const results=answer.value.results||[]
       toolResult.value=results.length?results[results.length-1]:undefined
       return
     }catch(e){
-      // 模型未配置或从库不可用时回退到受控工具，保留原有可用性。
-      if(!(e instanceof ApiError)||e.status!==503)throw e
+      // 模型未配置、超时或从库不可用时降级到受控工具，保留原有可用性。
+      if(!(e instanceof ApiError)||![502,503,504].includes(e.status))throw e
+      agentNotice.value=`模型服务暂不可用（HTTP ${e.status}），已回退到受控统计工具。`
     }
-  }else{
+  }else if(!isBusiness.value){
     answer.value=await write<AgentReply>('/analytics/agent/queries','POST',{question:question.value.trim(),chartPreference:'AUTO'})
     return
   }
@@ -107,8 +109,10 @@ onMounted(load)
     <section class="panel"><header class="panel-heading"><div><h2>航线延误率排名</h2><p>按延误率排序 · 同向航线独立统计。</p></div></header><Feedback :loading="loading" :empty="!routes.length"/><div v-if="routes.length" class="table-wrap"><table><thead><tr><th>航线</th><th>总航班</th><th>有效样本</th><th>延误率</th><th>平均到达延误</th><th>样本情况</th></tr></thead><tbody><tr v-for="(r,i) in routes" :key="r.route||i"><td class="mono">{{ r.route||r.groupKey||(r.originCode+' → '+r.destinationCode) }}</td><td>{{ number(r.totalFlights) }}</td><td>{{ number(r.eligibleFlights) }}</td><td><span class="status-badge tone-pink">{{ percent(r.delayRate) }}</span></td><td>{{ r.averageArrivalDelayMinutes?.toFixed(1)??'—' }} 分钟</td><td>{{ r.lowSample?'低样本':'正常' }}</td></tr></tbody></table></div></section>
     <div class="split-grid"><section class="panel"><header class="panel-heading"><div><h2>严重天气航线</h2><p>天气延误严格超过设定分钟数。</p></div></header><form class="button-row" @submit.prevent="load"><label class="field">天气阈值（分钟）<input type="number" min="0" max="1440" v-model.number="weatherThreshold" required/></label><button class="button small-button">更新</button></form><Feedback :loading="loading" :error="weatherError" :empty="!weather.length"/><div v-if="weather.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>航线</th><th>天气有效数</th><th>严重天气占比</th></tr></thead><tbody><tr v-for="r in weather" :key="r.route"><td>{{ r.route }}</td><td>{{ r.weatherKnownFlights }}</td><td>{{ percent(r.severeWeatherDelayRate) }}</td></tr></tbody></table></div></section>
     <section class="panel"><header class="panel-heading"><div><h2>结算赔付比</h2><p>当期现金赔款金额 ÷ 保费金额</p></div></header><form class="form-grid" @submit.prevent="load"><label>结算开始日期<input type="date" v-model="cashFrom" required/></label><label>结算截止日期<input type="date" v-model="cashTo" required/></label><button class="button small-button" :disabled="loading">更新结算统计</button></form><Feedback :loading="loading" :error="cashError" :empty="!settlements.length"/><div v-if="settlements.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>期间</th><th>保费</th><th>赔款</th><th>赔付比</th></tr></thead><tbody><tr v-for="(r,i) in settlements" :key="i"><td>{{ r.groupKey||r.period||'—' }}</td><td>¥{{ r.premiumAmount }}</td><td>¥{{ r.payoutAmount }}</td><td>{{ percent(r.cashPayoutRatio) }}</td></tr></tbody></table></div></section></div>
-    <section class="panel"><header class="panel-heading"><div><h2>精算问答助手</h2><p>{{ isBusiness?'自然语言调用受控统计工具，参数、SQL 与数值均由服务端核验；模型未配置时自动回退到手动选择。':'使用自然语言查询模拟统计数据。' }}</p></div><div class="heading-icon tone-purple"><AppIcon name="spark" :size="23"/></div></header>
-      <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">回退工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
+    <section class="panel"><header class="panel-heading"><div><h2>精算问答助手</h2><p>{{ isBusiness?'选定工具时直接查询受控统计接口（沿用页面日期与筛选条件）；自动模式由模型选择工具，参数、SQL 与指标均由服务端核验。':'使用自然语言查询模拟统计数据。' }}</p></div><div class="heading-icon tone-purple"><AppIcon name="spark" :size="23"/></div></header>
+      <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">统计工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
+      <p v-if="agentNotice" class="callout tone-yellow" style="margin-bottom:10px">{{ agentNotice }}</p>
+      <ul v-if="answer?.facts?.length" class="callout tone-blue" style="margin-bottom:10px"><li v-for="fact in answer.facts" :key="fact">{{ fact }}</li></ul>
       <div v-if="answer" class="callout"><b>{{ answer.status==='NEED_CLARIFICATION'?'需要补充信息':'分析结果' }}</b><p>{{ answer.answer||answer.message||answer.clarification||'已返回查询结果' }}</p></div>
       <div v-if="chartSeries.length" class="panel" style="margin:14px 0">
         <header class="panel-heading"><div><h2>{{ chart?.title||'统计图表' }}</h2><p>{{ chart?.type }} · {{ chart?.note||('数据水位 '+ (answer?.dataAsOf||'—')) }}</p></div><AppIcon name="analytics" :size="22"/></header>
