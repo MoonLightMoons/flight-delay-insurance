@@ -8,7 +8,7 @@ class Simulate {
     static final List<String> TABLES = List.of("insurance_reserve", "insurance_product", "passenger",
         "passenger_wallet", "flight_operation_log", "insurance_policy", "insurance_claim", "claim_dispatch",
         "claim_appeal", "fund_transaction", "account_checkpoint");
-    static final String MARKER = "BTS-SIM-V1";
+    static final String MARKER = "BTS-SIM-500K-V1";
     final Connection db;
     final Statement sql;
 
@@ -89,8 +89,8 @@ class Simulate {
 
     void batch(int number, String[] statements) throws SQLException {
         LocalDate first = LocalDate.of(2024,1,1);
-        LocalDate start = first.plusDays(number*731/100);
-        LocalDate end = first.plusDays((number+1)*731/100);
+        LocalDate start = first.plusDays(number*731/50);
+        LocalDate end = first.plusDays((number+1)*731/50);
         sql.execute("SET @batch=" + number + ",@base=" + number*10000 + ",@start=DATE('" + start + "'),@end=DATE('" + end + "')");
         int step = 0;
         for (String statement : statements) {
@@ -128,11 +128,11 @@ class Simulate {
     }
 
     void verify(int batches) throws SQLException {
-        int travelers = Math.min(batches,10)*10000;
+        int travelers = Math.min(batches,5)*10000;
         require("SELECT COUNT(*) FROM sim_passenger",travelers);
         require("SELECT COUNT(*) FROM sim_passenger_wallet",travelers);
         require("SELECT COUNT(*) FROM sim_flight_operation_log",batches*1000);
-        require("SELECT COUNT(*) FROM sim_account_checkpoint",travelers+1+Math.max(0,batches-90)*10000+(batches==100 ? 1 : 0));
+        require("SELECT COUNT(*) FROM sim_account_checkpoint",travelers+1+Math.max(0,batches-45)*10000+(batches==50 ? 1 : 0));
         require("SELECT COUNT(*) FROM sim_insurance_policy",batches*10000);
         require("SELECT COUNT(*) FROM sim_insurance_claim",batches*10000);
         require("SELECT COUNT(*) FROM sim_claim_dispatch WHERE completed=1",batches*1000);
@@ -146,11 +146,20 @@ class Simulate {
             SELECT balance_amount=100000000+(SELECT SUM(IF(business_type='PREMIUM',amount,-amount))
               FROM sim_fund_transaction) FROM sim_insurance_reserve WHERE reserve_id=1
             """,1);
-        if (batches==100) {
+        if (batches==50) {
+            require("""
+                SELECT COUNT(DISTINCT i.flight_date) FROM sim_flight_operation_log e
+                JOIN flight_identity i USING(flight_id)
+                WHERE i.data_source='BTS' AND i.flight_date BETWEEN '2024-01-01' AND '2025-12-31'
+                """,731);
+            require("""
+                SELECT COUNT(*) FROM (SELECT passenger_id FROM sim_insurance_policy
+                GROUP BY passenger_id HAVING COUNT(*)=10) AS trips
+                """,50000);
             require("""
                 SELECT COUNT(*) FROM sim_account_checkpoint cp JOIN sim_passenger_wallet w USING(wallet_id)
                 WHERE cp.as_of='2026-02-01' AND cp.balance_amount=w.balance_amount
-                """,100000);
+                """,50000);
             require("""
                 SELECT COUNT(*) FROM sim_account_checkpoint cp JOIN sim_insurance_reserve r USING(reserve_id)
                 WHERE cp.as_of='2026-02-01' AND cp.balance_amount=r.balance_amount
@@ -168,7 +177,7 @@ class Simulate {
     public static void main(String[] args) throws Exception {
         boolean persist = args.length==2 && args[0].equals("--import");
         int target = persist ? Integer.parseInt(args[1]) : 1;
-        if ((!persist && args.length!=0) || target<1 || target>100) throw new IllegalArgumentException("用法：[--import 1..100]");
+        if ((!persist && args.length!=0) || target<1 || target>50) throw new IllegalArgumentException("用法：[--import 1..50]");
         var config = new Properties();
         if (Files.exists(Path.of(".env"))) {
             try (var input = Files.newBufferedReader(Path.of(".env"))) { config.load(input); }

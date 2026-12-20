@@ -32,7 +32,7 @@ WHERE event_time BETWEEN departure AND departure + INTERVAL 48 HOUR
 ORDER BY draw,flight_id LIMIT 1000;
 
 INSERT INTO sim_flight_operation_log(event_id,flight_id,version,operator_ref,previous_status,status,change_detail,occurred_at)
-SELECT @batch*1000+slot+1,flight_id,1,'BTS-SIM-V1',IF(terminal='CANCELLED','SCHEDULED','DEPARTED'),terminal,
+SELECT @batch*1000+slot+1,flight_id,1,'BTS-SIM-500K-V1',IF(terminal='CANCELLED','SCHEDULED','DEPARTED'),terminal,
        JSON_OBJECT('source','BTS','arrivalDelayMinutes',delay_minutes,'estimatedTime',TRUE),event_time
 FROM sample_flight ORDER BY slot;
 
@@ -40,23 +40,23 @@ DELETE FROM sample_order;
 INSERT INTO sample_order (id, passenger_id, slot, product_id)
 WITH seats AS (SELECT * FROM (VALUES ROW(0),ROW(1),ROW(2),ROW(3),ROW(4),ROW(5),ROW(6),ROW(7),ROW(8),ROW(9)) AS digits(slot)),
 orders AS (SELECT f.slot,f.slot*10+s.slot AS seq FROM sample_flight f CROSS JOIN seats s)
-SELECT @base+seq+1,MOD(@batch,10)*10000+MOD(seq+(@batch DIV 10)*3791,10000)+1,slot,
+SELECT @base+seq+1,MOD(@batch,5)*10000+MOD(seq+(@batch DIV 5)*3791,10000)+1,slot,
        ELT(1+MOD(CRC32(CONCAT('product/',@base+seq)),3),@basic,@std,@plus)
 FROM orders ORDER BY seq;
 
 INSERT INTO sim_passenger(passenger_id,account_ref,display_name,created_at)
-SELECT passenger_id,CONCAT('BTS-SIM-V1-',passenger_id),CONCAT('仿真旅客',passenger_id),'2023-12-01'
-FROM sample_order WHERE @batch<10 ORDER BY passenger_id;
+SELECT passenger_id,CONCAT('BTS-SIM-500K-V1-',passenger_id),CONCAT('仿真旅客',passenger_id),'2023-12-01'
+FROM sample_order WHERE @batch<5 ORDER BY passenger_id;
 INSERT INTO sim_passenger_wallet(wallet_id,passenger_id,balance_amount)
-SELECT passenger_id,passenger_id,5000 FROM sample_order WHERE @batch<10 ORDER BY passenger_id;
+SELECT passenger_id,passenger_id,5000 FROM sample_order WHERE @batch<5 ORDER BY passenger_id;
 INSERT INTO sim_account_checkpoint(wallet_id,as_of,balance_amount)
-SELECT passenger_id,'2023-12-01',5000 FROM sample_order WHERE @batch<10;
+SELECT passenger_id,'2023-12-01',5000 FROM sample_order WHERE @batch<5;
 
 INSERT INTO sim_insurance_policy(policy_id,passenger_id,flight_id,product_id,reserve_id,request_id,request_hash,
     premium_amount,currency,terms_snapshot,created_at,effective_at,expires_at,status)
 SELECT o.id,o.passenger_id,f.flight_id,p.product_id,p.reserve_id,
     CONCAT('b7500001-0000-4000-8000-',LPAD(o.id,12,'0')), SHA2(CONCAT(f.flight_id,'|',p.product_id),256),
-    p.premium_amount,p.currency,JSON_OBJECT('source','BTS-SIM-V1','productId',CAST(p.product_id AS CHAR),
+    p.premium_amount,p.currency,JSON_OBJECT('source','BTS-SIM-500K-V1','productId',CAST(p.product_id AS CHAR),
     'productCode',p.product_code,'productName',p.product_name,'reserveId',CAST(p.reserve_id AS CHAR),
     'termsVersion',p.terms_version,'premiumAmount',CAST(p.premium_amount AS CHAR),'currency',p.currency,
     'delayThresholdMinutes',p.delay_threshold_minutes,'payoutAmount',CAST(p.payout_amount AS CHAR),
@@ -87,7 +87,7 @@ INSERT INTO sim_claim_dispatch(event_id,after_policy_id,completed,next_attempt)
 SELECT @batch*1000+slot+1,@base+(slot+1)*10,TRUE,event_time FROM sample_flight;
 INSERT INTO sim_claim_appeal(claim_id,request_id,request_hash,reason,status,reviewer_ref,review_note,submitted_at,reviewed_at)
 SELECT c.claim_id,CONCAT('b7500002-0000-4000-8000-',LPAD(c.claim_id,12,'0')),SHA2(CONCAT('appeal/',c.claim_id),256),
-       '仿真申请复核到达延误','REJECTED','BTS-SIM-V1','复核 BTS 到达延误后仍未达赔付门槛',
+       '仿真申请复核到达延误','REJECTED','BTS-SIM-500K-V1','复核 BTS 到达延误后仍未达赔付门槛',
        c.created_at+INTERVAL 1 HOUR,c.created_at+INTERVAL 1 DAY
 FROM sim_insurance_claim c JOIN sample_order o ON o.id=c.policy_id JOIN sample_flight f USING(slot)
 WHERE c.reason_code='BELOW_THRESHOLD' AND f.delay_minutes>=15 AND MOD(CRC32(CONCAT('appeal/',o.id)),20)=0;
@@ -106,6 +106,6 @@ UPDATE sim_insurance_reserve SET balance_amount=balance_amount+(
     JOIN sim_insurance_product p USING(product_id) JOIN sim_insurance_claim c ON c.policy_id=o.id
 ) WHERE reserve_id=1;
 INSERT INTO sim_account_checkpoint(wallet_id,as_of,balance_amount)
-SELECT wallet_id,'2026-02-01',balance_amount FROM sim_passenger_wallet JOIN sample_order USING(passenger_id) WHERE @batch>=90;
+SELECT wallet_id,'2026-02-01',balance_amount FROM sim_passenger_wallet JOIN sample_order USING(passenger_id) WHERE @batch>=45;
 INSERT INTO sim_account_checkpoint(reserve_id,as_of,balance_amount)
-SELECT reserve_id,'2026-02-01',balance_amount FROM sim_insurance_reserve WHERE @batch=99;
+SELECT reserve_id,'2026-02-01',balance_amount FROM sim_insurance_reserve WHERE @batch=49;
