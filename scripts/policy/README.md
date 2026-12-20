@@ -74,7 +74,7 @@ $env:POLICY_CHAT_API_KEY = Read-PolicySecret '对话密钥'
 
 由知识库维护者在独立终端执行。使用 Qdrant 1.x 实测，集合使用命名向量 `semantic` 和稀疏向量 `bm25`，开启 IDF。管理员为本模块分配独立集合名和写入密钥。
 
-发布采用**全量重建 + 别名切换**，不再做增量补齐：每次把 25 个片段全部写入暂存集合 `<集合名>__<UTC 时间戳>`，按条款清单逐条核对 ID、摘要、数量与结构，通过后用一个请求把别名 `<集合名>` 原子指向新集合；校验不通过则丢弃暂存集合并保留线上别名，现有知识库不受影响。因此条款撤下、换版或 Embedding 模型/维度切换都不会残留旧片段，调用方配置的集合名也不必改。
+发布采用**全量重建 + 别名切换**，不再做增量补齐：每次把 25 个片段全部写入暂存集合 `<别名前缀>__<UTC 时间戳>_<随机串>`，按条款清单逐条核对 ID、摘要、数量与结构，通过后用一个请求把别名 `<集合名>` 原子指向新集合；校验不通过则丢弃暂存集合并保留线上别名，现有知识库不受影响。因此条款撤下、换版或 Embedding 模型/维度切换都不会残留旧片段，调用方配置的集合名也不必改。
 
 以下命令在仓库根目录执行，需先按第 1 节打包后端，JAR 版本以 `backend/pom.xml` 为准。命令只输出统计 JSON，不监听 Web 端口。
 
@@ -85,7 +85,7 @@ java -jar $jar @common --policy.rag.command=status
 java -jar $jar @common --policy.rag.command=rebuild            # 预演：只打印计划，不写库
 ```
 
-预演输出的 `stagingCollection` 是本次将创建的暂存集合名，`total` 是待写入片段数。确认无误后加写密钥执行实际重建。
+预演不访问 Qdrant，输出的 `stagingCollection` 仅为示例，实际发布会生成新的随机名称，`total` 是待写入片段数。确认无误后加写密钥执行实际重建。
 
 ```powershell
 $env:POLICY_QDRANT_WRITE_KEY = Read-PolicySecret '本集合发布密钥'
@@ -102,19 +102,21 @@ java -jar $jar @common --policy.rag.command=verify
 
 `status` 输出集合是否存在、`alias`（配置的集合名是否为别名）、`activeCollection`、向量维度、距离类型、稀疏向量、片段数、索引是否齐全，以及按当前模型指纹全量核对的结果：`expectedChunks`（条款清单应有多少片段）、`currentProfileChunks`、`staleChunks`（旧指纹残留）、`unexpectedChunks`（清单之外）、`missingChunks` 与 `missingIds`、`digestMismatches`、`chunksComplete`，未就绪时给出原因与下一步命令。`verify` 同样按 ID 与摘要逐条核对片段完整性，再跑四条固定检索，每条都要求命中指定条款（`STD-1.0-3`、`STD-1.0-4`、`STD-1.0-2`，mixed 用例要求同时命中 `CN-03` 与 `STD-1.0-3`），不满足即非零退出。
 
-`init` 仍保留，用于在正式重建前把集合结构（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`、五个关键词索引与一个整数索引）先建出来并核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`；已有别名时 `init` 不覆盖线上集合。`init` 只使用只读密钥检查，创建与写入需要 `POLICY_QDRANT_WRITE_KEY`。集合不存在且未配置写密钥时会停止，不会降级到公开集合。各命令缺配置时会直接列出缺少的键名。
+首次发布可直接执行 `rebuild`。`init` 为可选步骤，名称未占用时会创建空物理集合及对应别名，用于在正式重建前把集合结构（命名向量 `semantic`、稀疏向量 `bm25`、`m=16`/`ef_construct=128`、五个关键词索引与一个整数索引）先建出来并核对距离类型必须是 `Cosine`、稀疏向量必须是 `idf`；已有别名时 `init` 不覆盖线上集合。`init` 只使用只读密钥检查，创建与写入需要 `POLICY_QDRANT_WRITE_KEY`。集合不存在且未配置写密钥时会停止，不会降级到公开集合。各命令缺配置时会直接列出缺少的键名。
 
 `verify` 会输出每条命中的 `similarity` 与 `lexical`，换用真实向量模型后先看这两列再定阈值：`POLICY_RAG_MIN_SIMILARITY`（缺省 0.78）是单条证据的准入门槛，`POLICY_RAG_STRONG_SIMILARITY`（缺省 0.90）是无主题命中时仍需强证据的门槛，两者都只读环境变量，改完重启即可，不必重新编译。`status` 会回显当前阈值与 `missingConfig` 清单。
 
-三种常见变更的做法：
+同一别名一次只安排一个发布任务。创建遇到同名冲突时直接退出，不删除其他任务的集合。进程中断可能留下暂存集合，不能仅凭名称前缀清理。发布前记录当前物理集合、应用版本、审核清单版本与 Embedding 模型、维度及前缀配置。程序会在切换前复查别名，不能替代跨进程发布锁。
 
-| 变更 | 操作 |
+| 场景 | 操作 |
 |---|---|
-| 条款换版 / 新增 / 撤下 | 改 [clauses.json](../../docs/ai/clauses.json) 后执行一次 `rebuild --policy.rag.apply=true`，别名自动指向新集合 |
-| 更换 Embedding 模型、版本或前缀 | 改 `POLICY_EMBEDDING_*` 后执行一次 `rebuild --policy.rag.apply=true`；模型指纹变化会让所有片段重算，旧集合整体被替换 |
-| 重建失败 / 想回滚 | 重建失败不会动线上别名；如需回到上一版，用 `POST /collections/aliases` 把别名指回 `previousCollection` 即可，再排查原因 |
+| 配置名已是物理集合 | `rebuild` 和兼容命令 `sync` 会停止并保留旧集合。只在发布端将 `POLICY_QDRANT_COLLECTION` 改为未占用的新别名，例如 `policy_terms_live`，执行全量重建、`status` 和 `verify`。通过后再让应用使用新别名并重启。回滚时恢复原物理集合名与配套版本。 |
+| 条款换版或 Embedding 模型、维度、前缀发生变化 | 建议用新别名和新版配置先重建并验证，再一起切换应用配置与条款清单，避免旧实例使用不兼容的向量。 |
+| 创建失败或校验失败 | 未发起切换时，只自动清理已确认创建、未被别名引用的失败集合。创建结果不明、索引创建失败或无法确认引用时，先核对集合列表与别名再人工处理。 |
+| 切换超时、报错或回读不一致 | 停止后续发布，保留新旧集合。用 `GET /aliases` 核对稳定别名与报错中的新旧集合名，确认请求已结束、指向稳定后，再决定继续验证或回滚。 |
+| 已有别名回滚 | 暂停问答流量，核实旧集合仍可用。使用一次 `POST /collections/aliases` 提交 `delete_alias` 和指向 `previousCollection` 的 `create_alias`。恢复配套应用版本、审核清单与 Embedding 配置并重启。核对 `status` 的 `activeCollection`、指纹及 `ready`，通过 `verify` 后恢复流量。 |
 
-旧物理集合（`<集合名>__<时间戳>`）保留一份便于回查与回滚，确认稳定后由维护者手工删除，脚本不会自动清理。重建中途被中断（Ctrl+C、进程被杀或网络断开）时可能留下一个未写完的暂存集合，它不在别名上、不影响问答，按前缀 `<集合名>__` 找出来手工删除即可；同一时刻只应由一个人执行发布，同名暂存集合已存在时命令会直接报错退出，不会误删另一路的集合。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
+旧集合由维护者在确认没有别名或应用直接引用、回滚窗口结束后手工清理。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
 
 ### 3.3　预览与测试
 

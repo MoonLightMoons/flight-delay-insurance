@@ -84,8 +84,10 @@ public final class PolicyRagCollection {
         Info current = inspect(cfg);
         if (!current.exists()) {
             int size = probeDimension(cfg);
-            create(cfg, size);
-            return inspect(cfg);
+            String physical = PolicyRagRebuild.stagingName(cfg.collection(), Instant.now());
+            create(cfg, physical, size);
+            PolicyRagAlias.create(cfg, cfg.collection(), physical);
+            return inspect(cfg, physical);
         }
         if (current.size() == null)
             throw new PolicyRagException("集合缺少 " + DENSE + " 命名向量，请使用独立的投保知识库集合");
@@ -104,15 +106,12 @@ public final class PolicyRagCollection {
     }
 
     /** 创建集合与索引；调用方已确认集合不存在并拿到向量维度。 */
-    static int create(PolicyRagSettings cfg, int size) {
-        return create(cfg, cfg.collection(), size);
-    }
-
-    static int create(PolicyRagSettings cfg, String collection, int size) {
-        PolicyRagQdrant.call(cfg, true, collection, "", createBody(size), "PUT");
+    static void create(PolicyRagSettings cfg, String collection, int size) {
+        JsonNode created = PolicyRagQdrant.call(cfg, true, collection, "", createBody(size), "PUT");
+        if (created == null || !created.isBoolean() || !created.asBoolean())
+            throw new PolicyRagException("无法确认集合创建成功：" + collection);
         for (String field : KEYWORD_FIELDS) createIndex(cfg, collection, field, false);
         for (String field : INTEGER_FIELDS) createIndex(cfg, collection, field, true);
-        return size;
     }
 
     /** 删除集合；不存在时视为已清理，保持命令可重复执行。 */

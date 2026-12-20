@@ -37,6 +37,7 @@ class PolicyRagRebuildTest {
     private final java.util.Set<String> deletes = ConcurrentHashMap.newKeySet();
     private volatile boolean loseOnePoint;
     private volatile boolean failCreate;
+    private volatile boolean failAfterSwap, rejectSwap, concurrentSwitch, referenceCandidate;
     private HttpServer server;
     private PolicyRagSettings cfg;
 
@@ -94,6 +95,15 @@ class PolicyRagRebuildTest {
     }
 
     @Test
+    void failedVerificationPreservesReferencedCandidate() {
+        referenceCandidate = true;
+        loseOnePoint = true;
+        assertThrows(PolicyRagException.class, () -> PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild"));
+        assertTrue(collections.containsKey(aliases.get("other")));
+        assertTrue(deletes.isEmpty());
+    }
+
+    @Test
     void dryRunOnlyPlansStagingWithoutTouchingQdrant() {
         seed("kb__old", cfg.fingerprint());
         aliases.put("kb", "kb__old");
@@ -108,19 +118,69 @@ class PolicyRagRebuildTest {
     }
 
     @Test
-    void legacyPhysicalCollectionIsMigratedToAlias() {
-        // 历史部署里稳定名字本身就是物理集合，别名无法同名接管，需要先让出名字再切换。
+    void legacyPhysicalCollectionRequiresSeparateAlias() {
         seed("kb", cfg.fingerprint());
+        PolicyRagException error = assertThrows(PolicyRagException.class,
+                () -> PolicyRagRebuild.rebuild(cfg, CATALOG, true, "sync"));
+        assertTrue(error.getMessage().contains("新别名"));
+        assertEquals(25, collections.get("kb").size());
+        assertEquals(1, collections.size());
+        assertTrue(aliases.isEmpty());
+        assertTrue(deletes.isEmpty());
+    }
 
+    @Test
+    void firstPublishCreatesAlias() {
         Map<String, Object> report = PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild");
+        assertEquals(report.get("activeCollection"), aliases.get("kb"));
+        assertEquals(25, collections.get(aliases.get("kb")).size());
+    }
 
-        assertEquals(true, report.get("switched"));
-        assertEquals("kb", report.get("migratedFromCollection"));
-        String staging = String.valueOf(report.get("stagingCollection"));
-        assertEquals(staging, aliases.get("kb"));
-        // 旧物理集合已让出名称，不能再被误读为当前知识库。
-        assertFalse(collections.containsKey("kb"));
-        assertTrue(collections.containsKey(staging));
+    @Test
+    void initUsesAliasAndAllowsNextRebuild() {
+        PolicyRagCollection.ensure(cfg);
+        String initial = aliases.get("kb");
+        assertTrue(collections.containsKey(initial));
+        Map<String, Object> report = PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild");
+        assertEquals(initial, report.get("previousCollection"));
+        assertNotEquals(initial, aliases.get("kb"));
+    }
+
+    @Test
+    void lostResponseAfterSwapKeepsBothCollections() {
+        failAfterSwap = true;
+        assertUncertainSwitch();
+        assertNotEquals("kb__old", aliases.get("kb"));
+        assertEquals(25, collections.get(aliases.get("kb")).size());
+    }
+
+    @Test
+    void rejectedSwapKeepsPreviousAndCandidate() {
+        rejectSwap = true;
+        assertUncertainSwitch();
+        assertEquals("kb__old", aliases.get("kb"));
+    }
+
+    private void assertUncertainSwitch() {
+        seed("kb__old", cfg.fingerprint());
+        aliases.put("kb", "kb__old");
+        PolicyRagException error = assertThrows(PolicyRagException.class,
+                () -> PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild"));
+        assertTrue(error.getMessage().contains("无法确认别名"));
+        assertEquals(2, collections.size());
+        assertTrue(collections.containsKey("kb__old"));
+        assertTrue(deletes.isEmpty());
+    }
+
+    @Test
+    void concurrentPublicationIsNotOverwritten() {
+        seed("kb__old", cfg.fingerprint());
+        seed("kb__other", cfg.fingerprint());
+        aliases.put("kb", "kb__old");
+        concurrentSwitch = true;
+        assertThrows(PolicyRagException.class, () -> PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild"));
+        assertEquals("kb__other", aliases.get("kb"));
+        assertEquals(2, collections.size());
     }
 
     @Test
@@ -138,12 +198,13 @@ class PolicyRagRebuildTest {
     }
 
     @Test
-    void stagingNameKeepsPrefixAndFitsQdrantLimit() {        String longName = "k".repeat(64);
+    void stagingNameKeepsPrefixAndFitsQdrantLimit() {
+        String longName = "k".repeat(64);
         String name = PolicyRagRebuild.stagingName(longName, Instant.parse("2026-12-20T08:00:00Z"));
         assertTrue(name.startsWith("k"));
         assertTrue(name.length() <= PolicyRagRebuild.MAX_NAME);
-        assertTrue(name.endsWith("__20261220t080000"));
-        assertNotEquals(name, PolicyRagRebuild.stagingName(longName, Instant.parse("2026-12-20T08:00:01Z")));
+        assertTrue(name.contains("__20261220t080000_"));
+        assertNotEquals(name, PolicyRagRebuild.stagingName(longName, Instant.parse("2026-12-20T08:00:00Z")));
     }
 
     /** 用当前指纹把 25 个片段预置成“线上已有知识库”。 */
@@ -182,12 +243,22 @@ class PolicyRagRebuildTest {
                     .put("collection_name", target));
             result = node;
         } else if (path.equals("/collections/aliases") && "POST".equals(method)) {
+            if (rejectSwap || (aliases.containsKey("kb") && !body.path("actions").get(0).has("delete_alias"))) {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+                return;
+            }
             for (JsonNode action : body.path("actions")) {
                 if (action.has("create_alias"))
                     aliases.put(action.path("create_alias").path("alias_name").asText(),
                             action.path("create_alias").path("collection_name").asText());
                 if (action.has("delete_alias"))
                     aliases.remove(action.path("delete_alias").path("alias_name").asText());
+            }
+            if (failAfterSwap) {
+                exchange.sendResponseHeaders(504, -1);
+                exchange.close();
+                return;
             }
             result = PolicyRagUtil.JSON.getNodeFactory().booleanNode(true);
         } else if (path.startsWith("/collections/")) {
@@ -199,6 +270,8 @@ class PolicyRagRebuildTest {
                     status = 409;
                     result = null;
                 } else {
+                    if (referenceCandidate) aliases.put("other", name);
+                    if (concurrentSwitch) aliases.put("kb", "kb__other");
                     collections.put(name, new ConcurrentHashMap<>());
                     sizes.put(name, body.path("vectors").path("semantic").path("size").asInt(DIMENSION));
                     result = PolicyRagUtil.JSON.getNodeFactory().booleanNode(true);

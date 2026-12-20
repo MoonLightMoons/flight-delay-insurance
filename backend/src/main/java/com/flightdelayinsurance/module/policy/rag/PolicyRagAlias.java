@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * Qdrant 集合别名：对外只暴露一个稳定名字，全量重建在暂存集合完成校验后再原子切换，
- * 重建失败时旧集合仍在服务，别名不变。
+ * 切换请求异常时保留两个集合，由发布端核对实际指向。
  */
 final class PolicyRagAlias {
     private PolicyRagAlias() {
@@ -19,11 +19,13 @@ final class PolicyRagAlias {
     static Map<String, String> list(PolicyRagSettings cfg) {
         Map<String, String> out = new LinkedHashMap<>();
         JsonNode result = PolicyRagQdrant.root(cfg, false, "/aliases", null, "GET");
-        if (result == null) return out;
+        if (result == null || !result.path("aliases").isArray())
+            throw new PolicyRagException("无法确认 Qdrant 别名清单");
         for (JsonNode alias : result.path("aliases")) {
             String name = alias.path("alias_name").asText("");
             String target = alias.path("collection_name").asText("");
-            if (!name.isEmpty() && !target.isEmpty()) out.put(name, target);
+            if (name.isBlank() || target.isBlank()) throw new PolicyRagException("Qdrant 别名记录不完整");
+            out.put(name, target);
         }
         return out;
     }
@@ -38,10 +40,10 @@ final class PolicyRagAlias {
         actions(cfg, actions().add(action("create_alias", alias, collection)));
     }
 
-    /** 原子切换：一次请求里删掉旧别名（可多个）再建立新指向，中间不会出现无别名的窗口。 */
-    static void swap(PolicyRagSettings cfg, String alias, String collection, String... removed) {
+    /** 原子切换：一次请求里删掉旧别名再建立新指向，中间不会出现无别名的窗口。 */
+    static void swap(PolicyRagSettings cfg, String alias, String collection) {
         ArrayNode actions = actions();
-        for (String name : removed) actions.add(action("delete_alias", name, null));
+        actions.add(action("delete_alias", alias, null));
         actions.add(action("create_alias", alias, collection));
         actions(cfg, actions);
     }
@@ -50,7 +52,7 @@ final class PolicyRagAlias {
         ObjectNode body = PolicyRagUtil.JSON.createObjectNode();
         body.set("actions", actions);
         JsonNode result = PolicyRagQdrant.root(cfg, true, "/collections/aliases", body, "POST");
-        if (result != null && result.isBoolean() && !result.asBoolean())
+        if (result == null || !result.isBoolean() || !result.asBoolean())
             throw new PolicyRagException("Qdrant 未接受别名变更");
     }
 
