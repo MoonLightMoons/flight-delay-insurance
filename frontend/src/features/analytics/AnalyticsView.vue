@@ -91,7 +91,7 @@ async function ask(){if(!question.value.trim()||asking.value)return;asking.value
   if(tool==='get_settlement_ratios'){parameters.currency='CNY';parameters.groupBy='MONTH'}
   const results=await write<{tool:string;dataAsOf:string;rowCount:number;warnings:string[];rows:Record<string,unknown>[];columns:{key:string;label:string;type:string;unit:string}[]}[]>('/analytics/agent/tools','POST',{calls:[{tool,parameters}]})
   toolResult.value=results[0]
-  answer.value={status:'SUCCESS',answer:'已使用所选日期范围查询受控统计接口。',rows:toolResult.value?.rows||[]}
+  if(!toolResult.value)throw new Error('统计接口未返回结果')
 }catch(e){agentError.value=(e as Error).message}finally{asking.value=false}}
 onMounted(load)
 </script>
@@ -114,8 +114,9 @@ onMounted(load)
       <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">统计工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
       <p v-if="agentNotice" class="callout tone-yellow" style="margin-bottom:10px">{{ agentNotice }}</p>
       <div v-if="answer?.facts?.length" class="callout tone-blue" style="margin-bottom:10px"><b>数据库统计结果</b><ul><li v-for="fact in answer.facts" :key="fact">{{ fact }}</li></ul></div>
-      <div v-if="answer&&answer.status!=='NEED_CLARIFICATION'" class="callout" style="margin-bottom:10px"><b>AI 分析</b><p>{{ answerText }}</p><p class="muted">AI 分析仅供参考，具体数据以数据库统计结果为准。</p></div>
-      <div v-else-if="answer" class="callout"><b>需要补充信息</b><p>{{ answerText }}</p></div>
+      <div v-if="toolResult&&!answer" class="callout tone-blue"><b>数据库统计结果</b><p>{{ toolResult.rowCount ? '已按所选日期和筛选条件查询。' : '所选条件下没有数据。' }}</p></div>
+      <div v-else-if="answer?.status==='NEED_CLARIFICATION'" class="callout"><b>需要补充信息</b><p>{{ answerText }}</p></div>
+      <div v-else-if="answer?.answer?.trim()" class="callout" style="margin-bottom:10px"><b>AI 分析</b><p>{{ answerText }}</p><p class="muted">AI 分析仅供参考，具体数据以数据库统计结果为准。</p></div>
       <div v-if="chartSeries.length" class="panel" style="margin:14px 0">
         <header class="panel-heading"><div><h2>{{ chart?.title||'统计图表' }}</h2><p>{{ chart?.type }} · {{ chart?.note||('数据水位 '+ (answer?.dataAsOf||'—')) }}</p></div><AppIcon name="analytics" :size="22"/></header>
         <div class="bar-list"><div class="bar-line" v-for="(item,i) in chartSeries" :key="i"><span>{{ item.label }}</span><div class="bar-track"><span :class="['tone-blue','tone-green','tone-pink','tone-yellow','tone-purple'][i%5]" :style="{width:chartWidth(item.value)}"></span></div><strong>{{ chartValue(item.value) }}</strong></div></div>
