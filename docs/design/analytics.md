@@ -262,9 +262,9 @@ chartSpec 由服务端根据查询结果构建，限定 BAR、LINE、PIE、TABLE
 | 复审 P1 数值核验仍不严 | 服务端出数、模型只做定性解释，比例/班次/分钟/金额统一由服务端格式化 | `AnalyticsAgentTest.serverFactsCoverCountsAmountsAndMinutes`、`AnalyticsAgentFlowTest.runsToolCallAndReturnsModelAnalysisBesideServerFacts` |
 | 复审 P2 就绪检查单点抽样 | 全量 scroll 当前指纹片段，按条款清单逐条核对 ID、摘要与数量，并统计旧指纹残留与多余片段 | `PolicyRagCollectionTest.chunkComparisonFlagsMissingDigestDriftAndUnexpected`、`chunkComparisonRejectsMixedFingerprintsEvenWhenCountMatches` |
 | 三轮 P1 自然语言核验过度设计 | 删除 `qualitative` / `metricsMatch` / `grounded` 等正则式校验与 `analysis` 字段，改由 System Prompt 约束 + 前端区分“数据库统计结果 / AI 分析”并加免责句 | `AnalyticsAgentFlowTest.runsToolCallAndReturnsModelAnalysisBesideServerFacts`、`modelAnalysisIsKeptWhileFactsStayAuthoritative`、`emptyModelAnalysisKeepsFactsAndWarns`、`AnalyticsAgentTest.cashAnswerAlwaysCarriesSimulatedNotice`、`vue-tsc --noEmit && vite build` |
-| 三轮 P2 增量 sync 残留 | 删除 `PolicyRagSync`，改为全量重建：写入暂存集合 → 校验 → 别名原子切换，失败保留线上集合 | `PolicyRagRebuildTest.rebuildWritesStagingThenSwitchesAliasAndKeepsPrevious`、`failedVerificationKeepsLiveCollectionAndDropsStaging`、`dryRunOnlyPlansStagingWithoutTouchingQdrant`、`legacyPhysicalCollectionIsMigratedToAlias` |
+| 三轮 P2 增量 sync 残留 | 删除 `PolicyRagSync`，改为全量重建：写入暂存集合 → 校验 → 别名原子切换，失败保留线上集合；只清理本次创建的暂存集合，不误删并发重建的同名集合 | `PolicyRagRebuildTest.rebuildWritesStagingThenSwitchesAliasAndKeepsPrevious`、`failedVerificationKeepsLiveCollectionAndDropsStaging`、`dryRunOnlyPlansStagingWithoutTouchingQdrant`、`legacyPhysicalCollectionIsMigratedToAlias`、`createConflictDoesNotDeleteCollectionOwnedByAnotherRun` |
 
-验证记录：后端 `86` 个测试全绿（本轮删除 7 个正则核验用例、新增 5 个 rebuild 用例），前端类型检查与构建通过。真实 Qdrant（1.x，本机容器）上实测 `rebuild` 全流程：首次重建创建暂存集合并建立别名（`activeCollection=s103_e2e__20261220t112552`，25 个片段、`chunksComplete=true`），换 Embedding 模型名后再重建完成别名原子切换且旧集合保留（`previousCollection=s103_e2e__20261220t112552`），`status` 返回 `ready=true`。团队从库、真实 Embedding / 生成模型的联调结果待单独补充。
+验证记录：后端 `87` 个测试全绿（本轮删除 7 个正则核验用例、新增 6 个 rebuild 用例），前端类型检查与构建通过。真实 Qdrant（1.x，本机容器）上实测 `rebuild` 全流程：首次重建创建暂存集合并建立别名（`activeCollection=s103_e2e__20261220t112552`，25 个片段、`chunksComplete=true`），换 Embedding 模型名后再重建完成别名原子切换且旧集合保留（`previousCollection=s103_e2e__20261220t112552`），`status` 返回 `ready=true`。团队从库、真实 Embedding / 生成模型的联调结果待单独补充。
 
 ## 5. 样本手工验证与 Agent 演练
 

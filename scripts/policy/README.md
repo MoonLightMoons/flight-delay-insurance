@@ -114,7 +114,7 @@ java -jar $jar @common --policy.rag.command=verify
 | 更换 Embedding 模型、版本或前缀 | 改 `POLICY_EMBEDDING_*` 后执行一次 `rebuild --policy.rag.apply=true`；模型指纹变化会让所有片段重算，旧集合整体被替换 |
 | 重建失败 / 想回滚 | 重建失败不会动线上别名；如需回到上一版，用 `POST /collections/aliases` 把别名指回 `previousCollection` 即可，再排查原因 |
 
-旧物理集合（`<集合名>__<时间戳>`）保留一份便于回查与回滚，确认稳定后由维护者手工删除，脚本不会自动清理。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
+旧物理集合（`<集合名>__<时间戳>`）保留一份便于回查与回滚，确认稳定后由维护者手工删除，脚本不会自动清理。重建中途被中断（Ctrl+C、进程被杀或网络断开）时可能留下一个未写完的暂存集合，它不在别名上、不影响问答，按前缀 `<集合名>__` 找出来手工删除即可；同一时刻只应由一个人执行发布，同名暂存集合已存在时命令会直接报错退出，不会误删另一路的集合。每个产品的已签发版本连同审核参数保留在 [clauses.json](../../docs/ai/clauses.json)。详见[检索、版本和评测说明](../../docs/ai/rag-sources.md)。
 
 ### 3.3　预览与测试
 

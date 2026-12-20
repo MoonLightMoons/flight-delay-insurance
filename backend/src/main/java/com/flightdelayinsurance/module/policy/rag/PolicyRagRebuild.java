@@ -49,9 +49,11 @@ final class PolicyRagRebuild {
             return out;
         }
         boolean switched = false;
+        boolean created = false;
         try {
             int dimension = PolicyRagCollection.probeDimension(cfg);
             PolicyRagCollection.create(cfg, staging, dimension);
+            created = true;
             int written = PolicyRagPublisher.write(cfg, staging, pieces);
             PolicyRagCollection.Info info = PolicyRagCollection.inspect(cfg, staging);
             PolicyRagCollection.Chunks chunks = PolicyRagCollection.chunks(cfg, catalog, staging);
@@ -83,8 +85,8 @@ final class PolicyRagRebuild {
                     : "已切换到新集合，旧集合保留以便回滚，确认无误后可手工删除");
             return out;
         } finally {
-            // 任何未切换成功的路径都要清掉暂存集合，避免留下半成品被后续 completeness 检查误读。
-            if (!switched) discard(cfg, staging);
+            // 只清理本次创建的暂存集合：并发的另一次重建可能已占用同名暂存集合，不能替它删。
+            if (!switched && created) discard(cfg, staging);
         }
     }
 

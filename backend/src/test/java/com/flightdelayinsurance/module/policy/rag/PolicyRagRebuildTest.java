@@ -34,7 +34,9 @@ class PolicyRagRebuildTest {
     private final Map<String, Map<String, Map<String, Object>>> collections = new ConcurrentHashMap<>();
     private final Map<String, Integer> sizes = new ConcurrentHashMap<>();
     private final Map<String, String> aliases = new ConcurrentHashMap<>();
+    private final java.util.Set<String> deletes = ConcurrentHashMap.newKeySet();
     private volatile boolean loseOnePoint;
+    private volatile boolean failCreate;
     private HttpServer server;
     private PolicyRagSettings cfg;
 
@@ -122,8 +124,21 @@ class PolicyRagRebuildTest {
     }
 
     @Test
-    void stagingNameKeepsPrefixAndFitsQdrantLimit() {
-        String longName = "k".repeat(64);
+    void createConflictDoesNotDeleteCollectionOwnedByAnotherRun() {
+        seed("kb__old", cfg.fingerprint());
+        aliases.put("kb", "kb__old");
+        // 模拟并发的另一次重建已占用同名暂存集合：Qdrant 返回 409。
+        failCreate = true;
+
+        assertThrows(PolicyRagException.class, () -> PolicyRagRebuild.rebuild(cfg, CATALOG, true, "rebuild"));
+
+        assertEquals("kb__old", aliases.get("kb"));
+        // 本次没有建成暂存集合，就不能替别人删；否则会打断另一路重建。
+        assertTrue(deletes.isEmpty(), "未创建的暂存集合不应发出删除请求");
+    }
+
+    @Test
+    void stagingNameKeepsPrefixAndFitsQdrantLimit() {        String longName = "k".repeat(64);
         String name = PolicyRagRebuild.stagingName(longName, Instant.parse("2026-12-20T08:00:00Z"));
         assertTrue(name.startsWith("k"));
         assertTrue(name.length() <= PolicyRagRebuild.MAX_NAME);
@@ -179,9 +194,15 @@ class PolicyRagRebuildTest {
             String[] parts = path.substring("/collections/".length()).split("/");
             String name = parts[0];
             if (parts.length == 1 && "PUT".equals(method)) {
-                collections.put(name, new ConcurrentHashMap<>());
-                sizes.put(name, body.path("vectors").path("semantic").path("size").asInt(DIMENSION));
-                result = PolicyRagUtil.JSON.getNodeFactory().booleanNode(true);
+                if (failCreate || collections.containsKey(name)) {
+                    // 与真实 Qdrant 一致：同名集合已存在时返回 409，不覆盖。
+                    status = 409;
+                    result = null;
+                } else {
+                    collections.put(name, new ConcurrentHashMap<>());
+                    sizes.put(name, body.path("vectors").path("semantic").path("size").asInt(DIMENSION));
+                    result = PolicyRagUtil.JSON.getNodeFactory().booleanNode(true);
+                }
             } else if (parts.length == 1 && "GET".equals(method)) {
                 if (!collections.containsKey(name)) {
                     status = 404;
@@ -190,6 +211,7 @@ class PolicyRagRebuildTest {
                     result = info(name);
                 }
             } else if (parts.length == 1 && "DELETE".equals(method)) {
+                deletes.add(name);
                 collections.remove(name);
                 sizes.remove(name);
                 result = PolicyRagUtil.JSON.getNodeFactory().booleanNode(true);
@@ -222,6 +244,8 @@ class PolicyRagRebuildTest {
         ObjectNode response = PolicyRagUtil.JSON.createObjectNode();
         if (status == 404) {
             response.putObject("status").put("error", "Not found: Collection `" + path + "` doesn't exist!");
+        } else if (status == 409) {
+            response.putObject("status").put("error", "Wrong input: Collection already exists!");
         } else {
             response.set("result", result == null ? PolicyRagUtil.JSON.nullNode() : result);
             response.put("status", "ok");
