@@ -16,7 +16,11 @@ class ReportSqlTest {
         var report=new ReportSql(args("currency","CNY","groupBy","PRODUCT"));
         assertTrue(report.plan(CASH,true,true).sql().contains("FROM v_analytics_settlement_product_daily "));
         assertTrue(report.plan(CASH,false,false).sql().contains("FROM v_analytics_settlement_product "));
-        assertTrue(new ReportSql(args("currency","CNY")).plan(CASH,true,true).sql().contains("FROM v_analytics_settlement_daily "));
+        for (String group : List.of("DAY","MONTH")) {
+            var plan=new ReportSql(args("currency","CNY","groupBy",group));
+            assertTrue(plan.plan(CASH,true,true).sql().contains("FROM v_analytics_settlement_product_daily "));
+            assertTrue(plan.plan(CASH,false,true).sql().contains("FROM v_analytics_settlement_daily "));
+        }
         assertFalse(new ReportSql(args("flightNumber","1234")).plan(SEARCH).sql().contains("STRAIGHT_JOIN"));
     }
     @Test void onlyFixedBoundedTemplates() {

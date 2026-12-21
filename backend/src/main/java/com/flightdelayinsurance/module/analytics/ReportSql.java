@@ -102,7 +102,7 @@ final class ReportSql {
             args.add("CNY");args.add(limit+1);
             boolean product=group.equals("product_code");
             String view=product ? "v_analytics_settlement_product" : "v_analytics_settlement_daily";
-            if (useRollup && product) view="v_analytics_settlement_product_daily";
+            if (useRollup) view="v_analytics_settlement_product_daily";
             String key=product ? "productCode" : "period";
             return new Plan("SELECT "+group+" "+key+","+CASH_FIELDS.formatted(view,key,key),args,limit);
         }
