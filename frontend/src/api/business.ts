@@ -24,8 +24,8 @@ export type Rate = { groupKey?: string; group?: string; carrierCode?: string; da
 export type Cause = { causeType: string; causeMinutes: number; causeShare: number | null }
 export type CauseReport = { items?: Cause[]; causes?: Cause[]; causeCoverageRate: number | null; causeKnownFlights: number; delayedFlights: number }
 export type AgentResult = { tool: string; dataAsOf: string; rowCount: number; truncated?: boolean; warnings: string[]; rows: Record<string, unknown>[]; columns: { key: string; label: string; type: string; unit: string }[]; parameters?: Record<string, string> }
-export type AgentChart = { type: 'BAR' | 'LINE' | 'PIE' | 'TABLE'; title?: string; categoryKey?: string; valueKey?: string; unit?: string; note?: string; rowCount?: number; series?: { label: string; value: number | null }[] }
-export type AgentReply = { status: string; answer?: string; message?: string; clarification?: string; tool?: string; rows?: Record<string, unknown>[]; data?: unknown; chart?: AgentChart; results?: AgentResult[]; facts?: string[]; warnings?: string[]; model?: string; dataAsOf?: string; rowCount?: number; latencyMs?: number; toolCalls?: { tool: string; rowCount?: number; truncated?: boolean; ms?: number; error?: string; errorType?: string }[] }
+export type AgentChart = { range?: string; type: 'BAR' | 'LINE' | 'PIE' | 'TABLE'; title?: string; categoryKey?: string; valueKey?: string; unit?: string; note?: string; rowCount?: number; series?: { label: string; value: number | null }[] }
+export type AgentReply = { status: string; answer?: string; message?: string; clarification?: string; tool?: string; rows?: Record<string, unknown>[]; data?: unknown; chart?: AgentChart; charts?: AgentChart[]; results?: AgentResult[]; facts?: string[]; warnings?: string[]; model?: string; dataAsOf?: string; rowCount?: number; latencyMs?: number; toolCalls?: { tool: string; rowCount?: number; truncated?: boolean; ms?: number; error?: string; errorType?: string }[] }
 
 export const query = (path: string, params: Record<string, string | number | undefined> = {}) => {
   const search = new URLSearchParams()
