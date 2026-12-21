@@ -15,7 +15,12 @@ public record Page(Integer page,Integer pageSize) {
     }
     /** 投影、表名和排序仅来自服务端常量，筛选值全部绑定。 */
     public Map<String,Object> query(JdbcTemplate db,String columns,String from,String order,Object... params) {
-        long total=db.queryForObject("SELECT COUNT(*) "+from,Long.class,params);
+        return queryWithCount(db,columns,from,from,order,params);
+    }
+    /** 计数允许省略不影响行数的关联，两个查询共用同一组绑定值。 */
+    public Map<String,Object> queryWithCount(JdbcTemplate db,String columns,String from,String countFrom,
+                                              String order,Object... params) {
+        long total=db.queryForObject("SELECT COUNT(*) "+countFrom,Long.class,params);
         var args=new ArrayList<>(Arrays.asList(params));
         args.add(pageSize); args.add(offset());
         var items=db.queryForList("SELECT "+columns+" "+from+" ORDER BY "+order+" LIMIT ? OFFSET ?",args.toArray());

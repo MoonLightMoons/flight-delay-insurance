@@ -44,14 +44,17 @@ public class ClaimController {
             @RequestParam(required=false) String policyId,@RequestParam(required=false) String status,
             @RequestParam(defaultValue="false") boolean changedOnly) {
         var args=new ArrayList<Object>();
-        String from=SOURCE+scope(actor,args);
-        if (changedOnly) { actor.allow(ADMIN); from+=" AND "+CHANGED; }
-        if (policyId!=null) { from+=" AND c.policy_id=?"; args.add(id(policyId)); }
+        String where=scope(actor,args);
+        if (changedOnly) { actor.allow(ADMIN); where+=" AND "+CHANGED; }
+        if (policyId!=null) { where+=" AND c.policy_id=?"; args.add(id(policyId)); }
         if (status!=null) {
             require(Set.of("PENDING","REJECTED","APPROVED","PAID").contains(status),"案件状态无效");
-            from+=" AND c.status=?"; args.add(status);
+            where+=" AND c.status=?"; args.add(status);
         }
-        return success(page.query(db,FIELDS+","+CHANGED+" AS newerEvent",from,"c.claim_id DESC",args.toArray()));
+        // 非空外键保证每个案件恰好对应一张保单。旅客归属、事件变更过滤仍依赖 p。
+        String countSource=actor.admin() && !changedOnly ? " FROM insurance_claim c " : SOURCE;
+        return success(page.queryWithCount(db,FIELDS+","+CHANGED+" AS newerEvent",SOURCE+where,
+            countSource+where,"c.claim_id DESC",args.toArray()));
     }
     @GetMapping("/claims/{claimId}")
     public ApiResponse<?> detail(@RequestAttribute Actor actor,@PathVariable String claimId) {
