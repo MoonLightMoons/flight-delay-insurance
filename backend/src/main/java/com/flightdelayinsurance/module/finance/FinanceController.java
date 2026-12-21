@@ -21,7 +21,11 @@ import static com.flightdelayinsurance.module.system.Actor.*;
 @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
 public class FinanceController {
     private final JdbcTemplate db;
-    public FinanceController(JdbcTemplate db) { this.db=db; }
+    private final ReconciliationMetrics metrics;
+    public FinanceController(JdbcTemplate db,ReconciliationMetrics metrics) {
+        this.db=db;
+        this.metrics=metrics;
+    }
     @GetMapping("/wallets/{walletId}")
     public ApiResponse<?> wallet(@RequestAttribute Actor actor,@PathVariable String walletId) {
         actor.allow(PASSENGER,ADMIN);
@@ -69,9 +73,30 @@ public class FinanceController {
             DATE_FORMAT(occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') occurredAt,
             """+"IF(business_type='"+a.credit()+"','IN','OUT') direction",sql,"occurred_at DESC,transaction_id DESC",args.toArray()));
     }
-    private BigDecimal checkpoint(Account account,LocalDateTime at) {
-        return db.queryForObject("SELECT MAX(balance_amount) FROM account_checkpoint WHERE "+account.column()+"=? AND as_of=?",
-                                  BigDecimal.class,account.account(),at);
+    record Anchor(LocalDateTime at,BigDecimal balance) {}
+    private Anchor anchor(Account a,boolean before) {
+        String order=before ? "<=? ORDER BY as_of DESC" : ">=? ORDER BY as_of ASC";
+        var rows=db.query("SELECT as_of,balance_amount FROM account_checkpoint WHERE "+a.column()+
+                        "=? AND as_of"+order+" LIMIT 1",
+                (r,i)->new Anchor(r.getObject(1,LocalDateTime.class),r.getBigDecimal(2)),
+                a.account(),before?a.start():a.end());
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+
+    // 两侧只读区间外的流水。不能从推算的期初重复累加区间内流水来充当实际期末。
+    private BigDecimal boundary(Account a,Anchor snapshot,boolean before) {
+        if (snapshot==null) return null;
+        var from=before?snapshot.at():a.end();
+        var to=before?a.start():snapshot.at();
+        if (from.equals(to)) return snapshot.balance();
+        var delta=db.queryForObject("SELECT COALESCE(SUM(IF(business_type=?,amount,-amount)),0) "+
+                "FROM fund_transaction WHERE "+a.column()+"=? AND occurred_at>=? AND occurred_at<?",
+                BigDecimal.class,a.credit(),a.account(),from,to);
+        return before?snapshot.balance().add(delta):snapshot.balance().subtract(delta);
+    }
+
+    static String source(Anchor anchor,LocalDateTime boundary) {
+        return anchor==null?"MISSING":anchor.at().equals(boundary)?"SNAPSHOT":"DERIVED";
     }
     private String money(BigDecimal amount) { return amount==null?null:amount.setScale(2).toPlainString(); }
     @GetMapping("/finance/reconciliation")
@@ -84,12 +109,20 @@ public class FinanceController {
             FROM fund_transaction WHERE
             """+a.column()+"=? AND occurred_at>=? AND occurred_at<?",a.credit(),a.credit(),a.account(),a.start(),a.end());
         BigDecimal in=(BigDecimal)result.get("income"),out=(BigDecimal)result.get("expense"),net=in.subtract(out);
-        var opening=checkpoint(a,a.start());var closing=checkpoint(a,a.end());
+        Anchor left=anchor(a,true),right=anchor(a,false);
+        var opening=boundary(a,left,true);
+        var closing=boundary(a,right,false);
+        result.put("openingSource",source(left,a.start()));
+        result.put("closingSource",source(right,a.end()));
+        result.put("openingAnchor",left==null?null:left.at().toInstant(ZoneOffset.UTC));
+        result.put("closingAnchor",right==null?null:right.at().toInstant(ZoneOffset.UTC));
         var expected=opening==null?null:opening.add(net);
         result.put("income",money(in));result.put("expense",money(out));result.put("net",money(net));
         result.put("currency","CNY");result.put("opening",money(opening));result.put("closing",money(closing));
         result.put("expected",money(expected));
-        result.put("difference",expected==null || closing==null?null:money(closing.subtract(expected)));
+        var difference=expected==null || closing==null?null:closing.subtract(expected);
+        result.put("difference",money(difference));
+        metrics.record(difference);
         return success(result);
     }
 }

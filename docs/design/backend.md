@@ -94,7 +94,7 @@ python scripts/backend/start.py --gateway
 
 旅客读取 `GET /api/wallets/{walletId}`。用 `GET /api/fund-transactions?walletId=1&policyId=20&from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z` 查保费和赔款。管理端可改用 reserveId，两种账户二选一。可选 `businessType=PREMIUM` 或 `PAYOUT`。以钱包视角，保费 OUT，赔款 IN。准备金视角方向相反。
 
-`GET /api/finance/reconciliation` 接收相同的账户与时间区间。区间按流水入账 UTC 时间计算。实际期末减去期初加净变动即差额。缺独立盘点快照时差额为 null。复核 SQL 见[核对脚本](../../sql/ops/backend-reconcile.sql)。
+`GET /api/finance/reconciliation` 接收相同的账户与时间区间。区间按流水入账 UTC 时间计算。实际期末减去期初加净变动即差额。同一只读可重复读事务中，期初取不晚于起点的最近快照，加上从快照到起点的净变动。期末取不早于终点的最近快照，减去从终点到快照的净变动。各段均左闭右开。openingSource 和 closingSource 分别标记精确快照 SNAPSHOT、推算 DERIVED 或缺失 MISSING。openingAnchor 和 closingAnchor 为实际快照 UTC 时间。缺任一侧时差额为 null。推算时差额反映两个快照间的整体偏差，不能据此定位差异发生在所选月份。复核 SQL 见[核对脚本](../../sql/ops/backend-reconcile.sql)。
 
 ## 4. 统计与 AI 工具交接
 
