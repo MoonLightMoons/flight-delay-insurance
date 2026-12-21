@@ -52,6 +52,8 @@ CREATE TABLE insurance_policy (
     status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
     UNIQUE KEY uk_policy_trip (passenger_id,flight_id),
     UNIQUE KEY uk_policy_request (passenger_id,request_id),
+    KEY idx_policy_created (created_at,policy_id),
+    KEY idx_policy_status_created (status,created_at,policy_id),
     KEY idx_policy_history (passenger_id,created_at DESC,policy_id DESC,flight_id,product_id,status,premium_amount),
     CONSTRAINT fk_policy_passenger FOREIGN KEY (passenger_id) REFERENCES passenger(passenger_id),
     CONSTRAINT fk_policy_flight FOREIGN KEY (flight_id) REFERENCES flight_identity(flight_id),

@@ -77,10 +77,11 @@ public class FlightQuery {
         } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
     }
     // 先用分区键、航班 ID 限定一页，再补充维表和模拟计划，避免对两年的宽行排序。
-    private List<Map<String,Object>> pageRows(String source, StringBuilder where, String order,
+    private List<Map<String,Object>> pageRows(String source, StringBuilder where, String key, String dir,
                                               List<Object> args, boolean offset) {
-        String keys="SELECT STRAIGHT_JOIN f.flight_date,f.flight_id FROM "+source+where+
-            " ORDER BY "+order+" LIMIT ?"+(offset ? " OFFSET ?" : "");
+        String keys="SELECT "+key+"flight_date,"+key+"flight_id FROM "+source+where+
+            " ORDER BY "+key+"flight_date "+dir+","+key+"flight_id "+dir+" LIMIT ?"+(offset ? " OFFSET ?" : "");
+        String order="f.flight_date "+dir+",f.flight_id "+dir;
         String sql="WITH page_keys AS ("+keys+") SELECT "+FIELDS+JOIN+
             " JOIN page_keys k ON k.flight_date=f.flight_date AND k.flight_id=f.flight_id ORDER BY "+order;
         return db.queryForList(sql,args.toArray());
@@ -92,23 +93,25 @@ public class FlightQuery {
         require("flightDate".equals(filters.getOrDefault("sortBy","flightDate"))
             && Set.of("asc","desc").contains(dir),"按航班日期升序或降序查询");
         var args=new ArrayList<Object>(List.of(start,end));
-        var where=new StringBuilder(" WHERE f.flight_date>=? AND f.flight_date<?");
+        // 有航班号时按标识表的 (flight_number,flight_date,flight_id) 顺序取键。
+        boolean numbered=filters.containsKey("flightNumber");
+        String key=numbered ? "i." : "f.";
+        var where=new StringBuilder(" WHERE "+key+"flight_date>=? AND "+key+"flight_date<?");
         FILTERS.forEach((name,col)->{
             if (filters.containsKey(name)) {
                 where.append(" AND ").append(name.equals("flightNumber")?"i.":"f.").append(col).append("=?");
                 args.add(name.endsWith("Id")?id(filters.get(name)):filters.get(name));
             }
         });
-        String source=filters.containsKey("flightNumber") ?
-            "flight_schedule f JOIN flight_identity i ON i.flight_id=f.flight_id AND i.flight_date=f.flight_date" :
+        String source=numbered ?
+            "flight_identity i STRAIGHT_JOIN flight_schedule f ON i.flight_id=f.flight_id AND i.flight_date=f.flight_date" :
             "flight_schedule f";
-        String order="f.flight_date "+dir+",f.flight_id "+dir;
         String cursor=filters.get("cursor");
         if (cursor==null) {
             require(page.offset()<=10000,"深分页请使用 cursor");
             long total=db.queryForObject("SELECT COUNT(*) FROM "+source+where,Long.class,args.toArray());
             args.add(page.pageSize());args.add(page.offset());
-            return page.result(pageRows(source,where,order,args,true),total);
+            return page.result(pageRows(source,where,key,dir,args,true),total);
         }
         require(!filters.containsKey("page"),"cursor 与 page 不能同时使用");
         var context=new TreeMap<>(filters);
@@ -118,18 +121,18 @@ public class FlightQuery {
             require(parts.length==3 && parts[0].matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") &&
                     sign(context+"|"+parts[0]+":"+parts[1]).equals(parts[2]),"游标无效，请从第一页开始");
             String op="asc".equals(dir)?">":"<";
-            where.append(" AND (f.flight_date"+op+"? OR (f.flight_date=? AND f.flight_id"+op+"?))");
+            where.append(" AND ("+key+"flight_date"+op+"? OR ("+key+"flight_date=? AND "+key+"flight_id"+op+"?))");
             args.add(parts[0]);args.add(parts[0]);args.add(id(parts[1]));
         }
         args.add(page.pageSize()+1);
-        var rows=pageRows(source,where,order,args,false);
+        var rows=pageRows(source,where,key,dir,args,false);
         boolean more=rows.size()>page.pageSize();
         String next=null;
         if (more) {
             rows.removeLast();
             var last=rows.getLast();
-            String key=last.get("flightDate")+":"+last.get("flightId");
-            next=key+":"+sign(context+"|"+key);
+            String cursorKey=last.get("flightDate")+":"+last.get("flightId");
+            next=cursorKey+":"+sign(context+"|"+cursorKey);
         }
         var result=new LinkedHashMap<String,Object>();
         result.put("items",rows);result.put("hasMore",more);result.put("nextCursor",next);result.put("pageSize",page.pageSize());
