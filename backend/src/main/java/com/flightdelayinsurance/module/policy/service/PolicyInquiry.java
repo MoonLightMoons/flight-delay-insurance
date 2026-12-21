@@ -49,6 +49,8 @@ public final class PolicyInquiry {
         var context=data.putObject("context").put("source",policy==null?"PRODUCT":"POLICY")
                 .put("flightStatus",(String)flight.get("flightStatus"));
         if (policy!=null) {
+            var claim=dao.questionClaim(id(q.policyId()),passengerId);
+            if (claim!=null) data.set("claim",json.valueToTree(claim));
             context.put("policyStatus",(String)policy.get("status"));
             context.put("coveredEvent",PolicyInquiry.covered(policy,(String)flight.get("occurredAt")));
             if (flight.get("arrivalDelayMinutes") instanceof Number n)

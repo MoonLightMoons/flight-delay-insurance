@@ -148,3 +148,10 @@ GET /api/policies/1
 - 航班运控模块的[航班表](../../sql/schema/flight.sql)和[投保联调种子](../../sql/seed/flight-policy-fixtures.sql)已合入。使用 AA9901、AA9902 选班和 AA9903 取消场景，实际编号由数据库分配。BTS 历史航班仅用于回放和统计。
 - 理赔模块根据保单快照和有效时间判责，双方确认 CANCELLED、DIVERTED、事件迟到与退款边界。不得从在售产品重算旧保单。
 - 资金清算模块先提供 insurance_reserve。分段建 passenger、product、policy 后再由资金模块建钱包、流水。用同一事务的 PremiumPort 实现替换演示适配器。联合验证金额归属、账户币种、锁顺序和失败回滚。隔离测试库就绪后再由组内账户执行 [核验 SQL](../../sql/policy/check.sql) 并归档实测。
+
+
+### 本人理赔问答
+
+旅客提交 policyId 后，先核对保单归属，再通过 policy_id 和 passenger_id 查理赔。只有 PAID 且同一保单、理赔号和币种的 PAYOUT 流水金额与理赔一致，才确认已入账。其余状态分别解释为待处理、已核准未确认到账、拒赔或流水待核对。历史保单允许读取对应 BTS 航班，直接选航班投保仍限模拟航班。
+
+金额与状态由服务端生成，返回 CITED_EXTRACT 和条款引用。明确输入假设延误分钟时仍执行试算。理赔记录和钱包流水不发送给外部模型。

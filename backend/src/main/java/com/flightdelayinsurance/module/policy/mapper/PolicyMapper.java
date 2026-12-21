@@ -6,6 +6,17 @@ import java.time.LocalDateTime;
 
 @Mapper
 public interface PolicyMapper {
+    // 只有实际理赔与同一保单的赔款流水相符，才向旅客确认到账。
+    @Select("""
+        SELECT c.status AS claimStatus, CAST(c.payout_amount AS CHAR) AS amount,
+               CAST(t.amount AS CHAR) AS credited
+        FROM insurance_policy p JOIN insurance_claim c ON c.policy_id=p.policy_id
+        LEFT JOIN fund_transaction t ON t.claim_id=c.claim_id AND t.policy_id=p.policy_id
+            AND t.business_type='PAYOUT' AND t.currency=p.currency
+        WHERE p.policy_id=#{policyId} AND p.passenger_id=#{passengerId}
+        """)
+    Map<String,Object> questionClaim(long policyId,long passengerId);
+
     String COLUMNS = """
         CAST(product_id AS CHAR) productId, CAST(reserve_id AS CHAR) reserveId,
          product_code productCode, product_name productName, terms_version termsVersion,
