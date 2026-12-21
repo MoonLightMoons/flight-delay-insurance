@@ -11,12 +11,16 @@ erDiagram
     aircraft o|..o{ flight_schedule : assigned
     flight_identity ||--o| flight_delay_cause : attributes
     flight_identity ||--o{ flight_operation_log : audits
+    flight_identity ||--o| flight_plan_utc : plans
+    app_user ||--o{ flight_plan_utc : creates
+    flight_operation_log ||--o| claim_dispatch : dispatches
 ```
 
 | 表 | 设计 |
 | --- | --- |
-| `carrier`、`airport`、`aircraft` | 有符号 `BIGINT` 内部标识。航司 DOT ID、BTS 机场 ID 和飞机尾号各自有唯一约束。码表补齐名称，机场时区待可信来源确认。 |
+| `carrier`、`airport`、`aircraft` | 有符号 `BIGINT` 内部标识。航司 DOT ID、BTS 机场 ID 和飞机尾号各自有唯一约束。码表补齐名称，共享库 358 个机场的时区已补齐。 |
 | `flight_identity` | 来源、日期、航司、航班号、起降机场及计划出发当地时间组成唯一自然键。 |
+| `flight_plan_utc` | 模拟航班按 `flight_id` 保存 UTC 起降计划和创建账号。见[后端扩展表](../../sql/schema/backend.sql)。 |
 | `flight_schedule` | 事实表，主键 `(flight_date, flight_id)`，含来源、机场、航司、可选飞机、时刻、状态和延误。 |
 | `flight_delay_cause` | 每个 `flight_id` 最多一行，保存五类归因分钟。缺失为 `NULL`。 |
 | `flight_operation_log` | `event_id` 主键，`(flight_id, version)` 唯一，保留变更前后状态、操作者、时间和 JSON 明细。 |

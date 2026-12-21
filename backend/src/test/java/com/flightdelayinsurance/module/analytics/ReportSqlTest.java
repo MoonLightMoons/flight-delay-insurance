@@ -12,6 +12,17 @@ class ReportSqlTest {
         for(int i=0;i<pairs.length;i+=2) q.put(pairs[i],pairs[i+1]);
         return q;
     }
+    @Test void productDailyOnlyWhenEnabled() {
+        var report=new ReportSql(args("currency","CNY","groupBy","PRODUCT"));
+        assertTrue(report.plan(CASH,true,true).sql().contains("FROM v_analytics_settlement_product_daily "));
+        assertTrue(report.plan(CASH,false,false).sql().contains("FROM v_analytics_settlement_product "));
+        for (String group : List.of("DAY","MONTH")) {
+            var plan=new ReportSql(args("currency","CNY","groupBy",group));
+            assertTrue(plan.plan(CASH,true,true).sql().contains("FROM v_analytics_settlement_product_daily "));
+            assertTrue(plan.plan(CASH,false,true).sql().contains("FROM v_analytics_settlement_daily "));
+        }
+        assertFalse(new ReportSql(args("flightNumber","1234")).plan(SEARCH).sql().contains("STRAIGHT_JOIN"));
+    }
     @Test void onlyFixedBoundedTemplates() {
         for (var tool:List.of(ON_TIME,WEATHER,DELAY,SEARCH,CAUSES,CASH,RISK)) {
             var params=tool.equals(CASH)?args("currency","CNY"):args("originAirportId","12","destinationAirportId","16");

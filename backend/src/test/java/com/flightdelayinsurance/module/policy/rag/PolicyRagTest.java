@@ -36,6 +36,21 @@ class PolicyRagTest {
     private final PolicyAnswerService service = new PolicyAnswerService(CATALOG, EMPTY, null, null);
 
     @Test
+    void paidCancellationRequiresMatchingLedgerAndNeverCallsModel() {
+        var in = input(PRODUCT, "这张保单已经赔付了吗？");
+        in.putObject("context").put("source", "POLICY").put("flightStatus", "CANCELLED");
+        var claim = in.putObject("claim").put("claimStatus", "PAID").put("amount", "200.00");
+        int[] calls = {0};
+        var search = searchRows(get("STD-1.0-4"));
+        assertTrue(service.answer(in, search, failingGeneration(calls)).path("answer").asText().contains("尚未核实"));
+        claim.put("credited", "200.00");
+        var answer = service.answer(in, search, failingGeneration(calls));
+        assertTrue(answer.path("answer").asText().contains("已赔付 200.00 元"));
+        assertEquals(1, answer.path("citations").size());
+        assertEquals(0, calls[0]);
+    }
+
+    @Test
     void packagedClausesMatchRepositoryCatalog() {
         PolicyClauseCatalog packaged = PolicyClauseCatalog.loadPackaged();
         assertEquals(CATALOG.review(), packaged.review());

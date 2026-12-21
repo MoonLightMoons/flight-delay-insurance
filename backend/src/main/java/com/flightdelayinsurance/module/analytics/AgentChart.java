@@ -18,6 +18,24 @@ final class AgentChart {
     private AgentChart() {
     }
 
+    static String requested(String question, String preference, String suggested) {
+        if (preference != null && !"AUTO".equals(preference)) return preference;
+        if (question.contains("折线")) return "LINE";
+        if (question.contains("饼图") || question.contains("饼状")) return "PIE";
+        if (question.contains("柱状") || question.contains("条形")) return "BAR";
+        if (question.contains("表格")) return "TABLE";
+        if (question.contains("对比") && question.contains("图")) return "BAR";
+        return TYPES.contains(suggested) ? suggested : "AUTO";
+    }
+
+    static String metric(String question, String tool, String hint) {
+        if (ReportSql.CAUSES.equals(tool) && question.contains("占比")) return "causeShare";
+        if (ReportSql.ON_TIME.equals(tool) && question.contains("准点率")) return "onTimeRate";
+        if (ReportSql.DELAY.equals(tool) && question.contains("延误率")) return "delayRate";
+        if (ReportSql.WEATHER.equals(tool)) return "severeWeatherDelayRate";
+        return hint;
+    }
+
     static ObjectNode build(String tool, List<Map<String, Object>> rows, List<Map<String, String>> columns,
             String preference, String categoryHint, String valueHint) {
         ObjectNode chart = AgentTools.JSON.createObjectNode();
@@ -43,7 +61,7 @@ final class AgentChart {
         chart.put("type", type);
         chart.put("title", columnLabel(columns, value));
         if ("TABLE".equals(type)) {
-            chart.put("note", "分组项超过 " + MAX_SERIES + " 个，已改为表格查看");
+            if (series.size() > MAX_SERIES) chart.put("note", "分组项超过 " + MAX_SERIES + " 个，已改为表格查看");
             return chart;
         }
         chart.put("categoryKey", category);
@@ -56,6 +74,7 @@ final class AgentChart {
             node.put("value", item.value());
         }
         if (ReportSql.CASH.equals(tool)) chart.put("note", "数据来源为模拟资金流水");
+        else if ("weatherMinutes".equals(value)) chart.put("note", "按天气延误总分钟数降序，未按严重天气阈值过滤");
         else if (ReportSql.WEATHER.equals(tool)) chart.put("note", "仅统计天气延误严格超过阈值的航班");
         return chart;
     }
@@ -79,7 +98,7 @@ final class AgentChart {
         if (preferred != null) return preferred;
         return switch (tool) {
             case ReportSql.CAUSES -> present(rows, "causeType");
-            case ReportSql.CASH -> present(rows, "period");
+            case ReportSql.CASH -> present(rows, "productCode") != null ? "productCode" : present(rows, "period");
             case ReportSql.ON_TIME -> present(rows, "carrierCode") != null
                     ? present(rows, "carrierCode") : present(rows, "period");
             default -> present(rows, "route");
@@ -87,6 +106,8 @@ final class AgentChart {
     }
 
     static String value(String tool, List<Map<String, Object>> rows, String hint) {
+        if (ReportSql.WEATHER.equals(tool) && present(rows,"weatherMinutes") != null) return "weatherMinutes";
+        if (ReportSql.CASH.equals(tool) && present(rows,"productCode") != null) return "cashPayoutRatio";
         String preferred = numeric(rows, hint);
         if (preferred != null) return preferred;
         return switch (tool) {
@@ -106,11 +127,13 @@ final class AgentChart {
 
     private static String numeric(List<Map<String, Object>> rows, String key) {
         String present = present(rows, key);
-        return present != null && number(rows.getFirst().get(present)) != null ? present : null;
+        return present != null && rows.stream().anyMatch(row -> number(row.get(present)) != null) ? present : null;
     }
 
     private static String label(Object value) {
         if (value == null) return null;
+        if (value instanceof java.sql.Date date) return date.toLocalDate().toString();
+        if (value instanceof java.time.LocalDate date) return date.toString();
         if (value instanceof String text) return text.isBlank() ? null : text;
         return null;
     }

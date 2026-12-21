@@ -106,7 +106,18 @@ final class RollupSql {
         String joins=" FROM ("+routes+") f LEFT JOIN v_analytics_airports a ON a.airport_id=f.origin_airport_id"
                 +" LEFT JOIN v_analytics_airports b ON b.airport_id=f.destination_airport_id";
         String severe="f.defaultSevere";
-        if (weather && threshold!=120) {
+        boolean minutes = "MINUTES".equals(filters.get("rankBy"));
+        if (minutes) {
+            joins+="""
+                 LEFT JOIN (
+                     SELECT origin_airport_id,destination_airport_id,SUM(minutes) totalMinutes
+                     FROM v_analytics_weather WHERE flight_date>=? AND flight_date<?
+                     GROUP BY origin_airport_id,destination_airport_id
+                 ) w ON w.origin_airport_id=f.origin_airport_id AND w.destination_airport_id=f.destination_airport_id
+                """;
+            args.add(from);
+            args.add(to);
+        } else if (weather && threshold!=120) {
             joins+="""
                  LEFT JOIN (
                      SELECT origin_airport_id,destination_airport_id,COUNT(*) hits
@@ -127,7 +138,9 @@ final class RollupSql {
             f.excludedOtherFlights,f.cancellationRate,f.onTimeRate,f.delayRate,f.averageArrivalDelayMinutes,
             f.averageDelayedFlightMinutes,
             """;
-        if (weather) {
+        if (minutes) {
+            fields+="f.weatherKnownFlights,f.weatherUnknownFlights,COALESCE(w.totalMinutes,0) weatherMinutes,";
+        } else if (weather) {
             fields+="f.weatherKnownFlights,f.weatherUnknownFlights,f.weatherCoverageRate,f.weatherDelayFlights,"
                     +"f.weatherDelayRate,"+severe+" severeWeatherFlights,ROUND("+severe
                     +"/NULLIF(f.weatherKnownFlights,0),4) severeWeatherDelayRate,";
@@ -137,7 +150,8 @@ final class RollupSql {
         String samples=weather ? "f.weatherKnownFlights" : "f.eligibleFlights";
         String numerator=weather ? severe : "f.delayedFlights";
         args.add(limit+1);
-        return new Plan(query+" ORDER BY "+numerator+"/"+samples+" DESC,"+samples
+        String rank=minutes ? "weatherMinutes" : numerator+"/"+samples;
+        return new Plan(query+" ORDER BY "+rank+" DESC,"+samples
                 +" DESC,f.origin_airport_id,f.destination_airport_id LIMIT ?",args,limit);
     }
 }

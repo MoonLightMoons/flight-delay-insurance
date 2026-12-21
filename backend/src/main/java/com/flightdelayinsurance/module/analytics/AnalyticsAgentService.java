@@ -138,6 +138,7 @@ public class AnalyticsAgentService {
                 try {
                     JsonNode arguments = json.readTree(call.path("function").path("arguments").asText("{}"));
                     Map<String, String> parameters = AgentTools.normalize(name, arguments);
+                    AgentTools.applyIntent(question, name, parameters);
                     queries.plan(name, parameters);
                     long begin = System.nanoTime();
                     Map<String, Object> data = queries.execute(name, parameters);
@@ -205,9 +206,19 @@ public class AnalyticsAgentService {
         ArrayNode factNodes = out.putArray("facts");
         AgentFacts.conclusions(results, 5).forEach(factNodes::add);
         if (last != null) {
-            out.set("chart", AgentChart.build(String.valueOf(last.get("tool")), rowsOf(last),
-                    columnsOf(last), preference, reply.path("categoryKey").asText(null),
-                    reply.path("valueKey").asText(null)));
+            String chartType = AgentChart.requested(question, preference, reply.path("chartType").asText("AUTO"));
+            ArrayNode charts = out.putArray("charts");
+            for (var result : results) {
+                String tool = String.valueOf(result.get("tool"));
+                String hint = tool.equals(last.get("tool")) ? reply.path("valueKey").asText(null) : null;
+                var chart = AgentChart.build(tool, rowsOf(result), columnsOf(result), chartType, null,
+                        AgentChart.metric(question, tool, hint));
+                if (result.get("parameters") instanceof Map<?,?> params)
+                    chart.put("range", params.get("dateFrom") + " 至 " + params.get("dateTo") + "（不含）");
+                charts.add(chart);
+            }
+            // 保留旧客户端的单图字段，多组结果由 charts 逐项对应 results。
+            out.set("chart", charts.get(charts.size()-1));
             out.put("dataAsOf", String.valueOf(last.get("dataAsOf")));
             out.put("rowCount", ((Number) last.get("rowCount")).intValue());
         } else {
@@ -325,8 +336,8 @@ public class AnalyticsAgentService {
                 + "归因结论必须有对应工具的归因数据支撑。\n"
                 + "3. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
-                + "4. 历史航班覆盖 2024-01-01 至 2025-12-31（UTC 航班日期，区间不含截止日），今天是 " + today
-                + "。用户未给区间时，默认取覆盖范围内最近 30 天。\n"
+                + "4. 历史航班覆盖 [2024-01-01,2026-01-01)，包括 2025-12-31，dateTo 不含当天，今天是 " + today
+                + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。跨年对比按年分别调用一次相同工具。\n"
                 + "5. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要提示低样本。\n"
                 + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
                 + "7. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"基于工具数据的中文分析\","

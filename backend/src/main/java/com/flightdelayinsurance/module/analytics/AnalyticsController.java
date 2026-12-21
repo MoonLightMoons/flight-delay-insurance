@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.context.annotation.Profile;
+import com.flightdelayinsurance.module.finance.ReconciliationMetrics;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,8 +30,29 @@ import static com.flightdelayinsurance.common.Inputs.missing;
 public class AnalyticsController {
     private final AnalyticsQueries queries;
 
-    public AnalyticsController(AnalyticsQueries queries) {
+    private final JdbcTemplate db;
+    private final ReconciliationMetrics reconciliation;
+
+    public AnalyticsController(AnalyticsQueries queries,JdbcTemplate db,ReconciliationMetrics reconciliation) {
+        this.reconciliation=reconciliation;
         this.queries = queries;
+        this.db = db;
+    }
+
+    @GetMapping("/monitor")
+    public ApiResponse<?> monitor(@RequestAttribute Actor actor) {
+        actor.allow(Actor.ADMIN);
+        var result=new java.util.LinkedHashMap<>(queries.monitoring());
+        var primary=db.queryForMap("SELECT @@global.slow_query_log slowLog,@@global.long_query_time slowSeconds,@@global.read_only readOnly");
+        if(db.getDataSource() instanceof com.zaxxer.hikari.HikariDataSource pool && pool.getHikariPoolMXBean()!=null) {
+            var stats=pool.getHikariPoolMXBean();
+            primary.put("active",stats.getActiveConnections());
+            primary.put("idle",stats.getIdleConnections());
+            primary.put("waiting",stats.getThreadsAwaitingConnection());
+        }
+        result.put("primary",primary);
+        result.put("reconciliation",reconciliation.snapshot());
+        return ApiResponse.success(result);
     }
 
     @GetMapping("/{report}")

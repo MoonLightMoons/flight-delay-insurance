@@ -30,6 +30,14 @@ public class ClaimController {
         EXISTS(SELECT 1 FROM flight_operation_log h WHERE h.flight_id=p.flight_id
                AND h.version>(SELECT old_event.version FROM flight_operation_log old_event WHERE old_event.event_id=c.event_id))
         """;
+    // 每个航班至多返回一次，先筛出有多个版本的航班，避免逐案查事件。
+    static final String CORRECTIONS="""
+        FROM (SELECT flight_id,MAX(version) latest FROM flight_operation_log
+              GROUP BY flight_id HAVING COUNT(*)>1) v
+        STRAIGHT_JOIN insurance_policy p ON p.flight_id=v.flight_id
+        STRAIGHT_JOIN insurance_claim c ON c.policy_id=p.policy_id
+        STRAIGHT_JOIN flight_operation_log old_event ON old_event.event_id=c.event_id
+        """;
     private static final String SOURCE=" FROM insurance_claim c JOIN insurance_policy p ON p.policy_id=c.policy_id ";
     public ClaimController(JdbcTemplate db,ClaimService service,ClaimDispatcher dispatcher,AppealService appeals) {
         this.db=db;this.service=service;this.dispatcher=dispatcher;this.appeals=appeals;
@@ -44,14 +52,18 @@ public class ClaimController {
             @RequestParam(required=false) String policyId,@RequestParam(required=false) String status,
             @RequestParam(defaultValue="false") boolean changedOnly) {
         var args=new ArrayList<Object>();
-        String from=SOURCE+scope(actor,args);
-        if (changedOnly) { actor.allow(ADMIN); from+=" AND "+CHANGED; }
-        if (policyId!=null) { from+=" AND c.policy_id=?"; args.add(id(policyId)); }
+        String where=scope(actor,args);
+        if (changedOnly) { actor.allow(ADMIN); where+=" AND v.latest>old_event.version"; }
+        if (policyId!=null) { where+=" AND c.policy_id=?"; args.add(id(policyId)); }
         if (status!=null) {
             require(Set.of("PENDING","REJECTED","APPROVED","PAID").contains(status),"案件状态无效");
-            from+=" AND c.status=?"; args.add(status);
+            where+=" AND c.status=?"; args.add(status);
         }
-        return success(page.query(db,FIELDS+","+CHANGED+" AS newerEvent",from,"c.claim_id DESC",args.toArray()));
+        // 非空外键保证每个案件恰好对应一张保单。旅客归属、事件变更过滤仍依赖 p。
+        String source=changedOnly ? CORRECTIONS : SOURCE;
+        String countSource=actor.admin() && !changedOnly ? " FROM insurance_claim c " : source;
+        return success(page.queryWithCount(db,FIELDS+","+(changedOnly?"TRUE":CHANGED)+" AS newerEvent",source+where,
+            countSource+where,"c.claim_id DESC",args.toArray()));
     }
     @GetMapping("/claims/{claimId}")
     public ApiResponse<?> detail(@RequestAttribute Actor actor,@PathVariable String claimId) {

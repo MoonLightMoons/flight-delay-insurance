@@ -7,8 +7,13 @@
 
 ## 按验证目标查阅
 
+- [投保高并发场景实测与优化](policy-concurrency.md)（32、64 路重试，含事务锁、优化前后 P95 和[逐轮原始数据](policy-replay.csv)）
+
+- [结算、理赔更正、跨快照对账与分析监控](reporting-reconciliation.md)（含主从慢日志及 2、5 并发读验证）
+
 | 验证目标 | 记录与范围 | 复现入口 |
 | --- | --- | --- |
+| 理赔、保单、产品结算、航班号 | [四项优化前后实测](four-query-optimizations.md) | [执行计划与对账 SQL](../../sql/optimization/four-query-plans.sql) |
 | 两年检索与精算 | [游标分页与预聚合实测](two-year-analytics.md) | [部署与刷新](../design/analytics.md#两年汇总) |
 | 航班规模、分区与索引 | [航班入库与查询](flight-import-and-query.md)涵盖 24 个月对账、主表计数和 ATL → MIA 执行计划 | [全量核验 SQL](../../sql/ops/flight-bts-verify.sql) · [航线查询对照](../../sql/optimization/flight-bts-route-explain.sql) |
 | 投保与条款问答 | [投保记录](policy/README.md)按日期列出团队库小样本、隔离环境事务和检索评测 | [投保联调步骤](../../scripts/policy/README.md) |

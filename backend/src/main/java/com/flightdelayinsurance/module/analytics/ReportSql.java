@@ -36,8 +36,8 @@ final class ReportSql {
         currency,SUM(premium_count) premiumCount,SUM(payout_count) payoutCount,
         CAST(SUM(premium_amount) AS CHAR) premiumAmount,CAST(SUM(payout_amount) AS CHAR) payoutAmount,
         ROUND(SUM(payout_amount)/NULLIF(SUM(premium_amount),0),4) cashPayoutRatio
-        FROM v_analytics_settlement_daily WHERE settled_on>=? AND settled_on<? AND currency=?
-        GROUP BY period,currency ORDER BY period LIMIT ?
+        FROM %s WHERE settled_on>=? AND settled_on<? AND currency=?
+        GROUP BY %s,currency ORDER BY %s LIMIT ?
         """;
     private final Map<String,String> q;
     private final ArrayList<Object> args=new ArrayList<>();
@@ -58,13 +58,14 @@ final class ReportSql {
             case SEARCH -> allowed.addAll(List.of("status","flightNumber"));
             case ON_TIME -> allowed.addAll(List.of("flightNumber","groupBy"));
             case CASH -> allowed.addAll(List.of("currency","groupBy"));
-            case WEATHER -> allowed.addAll(List.of("minSampleCount","weatherThresholdMinutes"));
+            case WEATHER -> allowed.addAll(List.of("minSampleCount","weatherThresholdMinutes","rankBy"));
             case DELAY -> allowed.add("minSampleCount");
             case RISK -> require(q.containsKey("originAirportId") && q.containsKey("destinationAirportId"),"请指定起降机场");
             case CAUSES -> { }
             default -> throw forbidden();
         }
         require(allowed.containsAll(q.keySet()) && q.values().stream().noneMatch(Objects::isNull),"查询含未授权参数或空值");
+        require(Set.of("MINUTES","RATE").contains(q.getOrDefault("rankBy","RATE")),"天气排名仅支持 MINUTES、RATE");
         FlightQuery.validate(q);
         if (ON_TIME.equals(tool) && q.containsKey("flightNumber")) require(q.containsKey("carrierId"),"航班号需同时指定航司");
     }
@@ -83,8 +84,10 @@ final class ReportSql {
         boolean daily=interactive && "DAY".equals(q.get("groupBy")) && (ON_TIME.equals(tool) || CASH.equals(tool));
         int maxRows=daily ? 731 : 100;
         limit=number("limit",WEATHER.equals(tool)?5:DELAY.equals(tool)?10:SEARCH.equals(tool)?20:maxRows,1,maxRows);
+        boolean minutes = "MINUTES".equals(q.get("rankBy"));
+        int minimum = number("minSampleCount",minutes ? 1 : 30,1,999999999);
         if (useRollup && RollupSql.supports(tool,q)) {
-            return RollupSql.plan(tool,q,start,end,limit,number("minSampleCount",30,1,999999999),
+            return RollupSql.plan(tool,q,start,end,limit,minimum,
                     number("weatherThresholdMinutes",120,0,1440));
         }
         args.add(start);args.add(end);
@@ -93,10 +96,15 @@ final class ReportSql {
             String group=switch(q.getOrDefault("groupBy","MONTH")) {
                 case "MONTH" -> "DATE_FORMAT(settled_on,'%Y-%m')";
                 case "DAY" -> "settled_on";
-                default -> throw bad("按日或月分组");
+                case "PRODUCT" -> "product_code";
+                default -> throw bad("按日、月或产品分组");
             };
             args.add("CNY");args.add(limit+1);
-            return new Plan("SELECT "+group+" period,"+CASH_FIELDS,args,limit);
+            boolean product=group.equals("product_code");
+            String view=product ? "v_analytics_settlement_product" : "v_analytics_settlement_daily";
+            if (useRollup) view="v_analytics_settlement_product_daily";
+            String key=product ? "productCode" : "period";
+            return new Plan("SELECT "+group+" "+key+","+CASH_FIELDS.formatted(view,key,key),args,limit);
         }
         StringBuilder where=new StringBuilder(" WHERE v.flight_date>=? AND v.flight_date<?");
         FlightQuery.FILTERS.forEach((key,col)->{
@@ -106,8 +114,10 @@ final class ReportSql {
         });
         if (SEARCH.equals(tool)) {
             args.add(limit+1);
-            return new Plan("""
-                SELECT STRAIGHT_JOIN CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
+            // 按航班号检索允许优化器从标识表的小范围索引开始。
+            String select=q.containsKey("flightNumber") ? "SELECT " : "SELECT STRAIGHT_JOIN ";
+            return new Plan(select+"""
+                CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
                 v.bts_carrier_code carrierCode,v.origin_code originCode,v.destination_code destinationCode,
                 v.status,v.arrival_delay_minutes arrivalDelayMinutes FROM v_analytics_flights v
                 """+where+" ORDER BY v.flight_date,v.flight_id LIMIT ?",args,limit);
@@ -144,14 +154,15 @@ final class ReportSql {
             return new Plan("SELECT "+dim+","+BASIC+"COUNT(m)<30 lowSample"+source+" GROUP BY "+key+" ORDER BY "+key+" LIMIT ?",args,limit);
         }
         String denominator=weather?"COUNT(w)":"COUNT(m)";
-        String sql="SELECT "+ROUTE_FIELDS+BASIC+(weather?WEATHER_FIELDS:"")+denominator+"<30 lowSample"+source+
+        String sql="SELECT "+ROUTE_FIELDS+BASIC+(minutes?"SUM(w) weatherMinutes,":weather?WEATHER_FIELDS:"")+denominator+"<30 lowSample"+source+
                 " GROUP BY f.origin_airport_id,f.destination_airport_id";
         int threshold=number("weatherThresholdMinutes",120,0,1440);
-        if (weather) { args.addFirst(threshold);args.addFirst(threshold); }
+        if (weather && !minutes) { args.addFirst(threshold);args.addFirst(threshold); }
         if (!RISK.equals(tool)) {
             sql+=" HAVING "+denominator+">=? ORDER BY ";
-            args.add(number("minSampleCount",30,1,999999999));
-            if (weather) { sql+="AVG(w>?)";args.add(threshold); }
+            args.add(minimum);
+            if (minutes) sql+="SUM(w)";
+            else if (weather) { sql+="AVG(w>?)";args.add(threshold); }
             else sql+="AVG(m>=15)";
             sql+=" DESC,"+denominator+" DESC,f.origin_airport_id,f.destination_airport_id";
         }

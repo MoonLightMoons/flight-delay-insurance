@@ -45,6 +45,8 @@ public class PolicyAnswerService {
     private static final Pattern PAYOUT_QUESTION = Pattern.compile(
             "^(?:的|到底|现在|还|已经|是否|可以|能否|能|可|会|将|有|能不能|可不可以)*(?:理赔|赔付|获赔|赔偿|赔|补偿)"
                     + "(?:吗|么|呢|多少|多少钱|了)?[?？。!！]*$");
+    private static final Pattern CLAIM_STATUS = Pattern.compile(
+            "(?:已经|是否已|有没有|实际).*赔|到账|已赔|赔了|赔付了|(?:理赔|赔付)(?:状态|进度|结果)");
     private static final Pattern FACTUAL_HINT = Pattern.compile("能赔|赔多少|获赔|赔吗|赔付吗");
     private static final Pattern PUBLIC_SCOPE = Pattern.compile("法规|规定|中国民航|交通运输部|美国|太平洋|官方|外国承运人|通知义务");
     private static final Pattern POLICY_SCOPE = Pattern.compile("保单|产品|标准版|轻享版|优享版|门槛|赔付|投保|保障");
@@ -116,8 +118,9 @@ public class PolicyAnswerService {
         // “这班”“我的保单”只指定对象，不能作为提问与保险条款有关的证据。
         String subject = PolicyRagUtil.jsTrim(CONTEXT_ADDRESS.matcher(q).replaceAll(""));
         boolean mentionsContext = !subject.equals(q);
-        boolean factual = ctx != null && mentionsContext;
-        boolean payoutQuestion = PAYOUT_QUESTION.matcher(subject).matches();
+        boolean claimStatus = ctx != null && "POLICY".equals(ctx.source()) && CLAIM_STATUS.matcher(q).find();
+        boolean factual = ctx != null && (mentionsContext || claimStatus);
+        boolean payoutQuestion = claimStatus || PAYOUT_QUESTION.matcher(subject).matches();
         boolean topical = topics.stream().anyMatch(subject::contains);
         if (mentionsContext && !topical && !(factual && payoutQuestion)) return noEvidence();
 
@@ -177,6 +180,15 @@ public class PolicyAnswerService {
             }
             if (evidence == null) return noEvidence();
             chosen.add(evidence);
+            String record = "POLICY".equals(ctx.source()) ? claimAnswer(in.path("claim")) : null;
+            if (record != null || claimStatus) {
+                ObjectNode out = JSON.createObjectNode();
+                out.put("mode", "CITED_EXTRACT");
+                out.set("citations", citations(chosen));
+                out.put("context", contextText(ctx, p));
+                out.put("answer", record == null ? "本保单暂无理赔记录。" : record);
+                return out;
+            }
             // 仅在签发快照、事件时刻、保障期和实际到达分钟数齐全时试算。
             if ("ARRIVED".equals(ctx.flightStatus()) && "POLICY".equals(ctx.source())
                     && Boolean.TRUE.equals(ctx.coveredEvent()) && ctx.arrivalDelayMinutes() != null) {
@@ -251,6 +263,20 @@ public class PolicyAnswerService {
             // 模型超时或输出无效时直接使用已核验的原文。
         }
         return result;
+    }
+
+    // 理赔事实只供本地规则使用，不拼进模型提示词。
+    private static String claimAnswer(JsonNode claim) {
+        String amount = claim.path("amount").asText("");
+        return switch (claim.path("claimStatus").asText("")) {
+            case "PAID" -> !amount.isBlank() && amount.equals(claim.path("credited").asText())
+                    ? "本保单已赔付 " + amount + " 元，已核对钱包入账流水。"
+                    : "理赔状态为已赔付，入账流水尚未核实，请联系人工核对。";
+            case "APPROVED" -> "本保单理赔已核准 " + amount + " 元，尚未确认到账。";
+            case "REJECTED" -> "本保单理赔已拒赔，赔付金额为 0.00 元。";
+            case "PENDING" -> "本保单理赔处理中，尚未确认赔付金额。";
+            default -> null;
+        };
     }
 
     /** 规则返回的试算结果，与页面试算文字使用同一份数值。 */

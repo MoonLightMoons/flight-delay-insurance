@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.security.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flightdelayinsurance.common.exception.BusinessException;
@@ -49,7 +51,47 @@ public class PolicyService {
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }
         return result;
     }
+    // 只合并同一旅客、同一请求号且参数完全相同的在途请求。跨实例仍由数据库裁决。
+    private record Purchase(long uid,long fid,long product,String key) {}
+    private final ConcurrentMap<Purchase,CompletableFuture<Map<String,Object>>> issuing=new ConcurrentHashMap<>();
+
     public Map<String,Object> issue(long uid,long fid,long product,String key) {
+        var purchase=new Purchase(uid,fid,product,key);
+        var mine=new CompletableFuture<Map<String,Object>>();
+        var owner=issuing.putIfAbsent(purchase,mine);
+        if (owner!=null) return awaitIssue(owner);
+        try {
+            // TransactionTemplate 返回时已经提交。失败时通知所有等待者，下一次允许重新执行。
+            var result=issueTransaction(uid,fid,product,key);
+            mine.complete(result);
+            return result;
+        } catch (RuntimeException | Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            issuing.remove(purchase,mine);
+        }
+    }
+
+    private Map<String,Object> awaitIssue(CompletableFuture<Map<String,Object>> owner) {
+        try {
+            var copy=new LinkedHashMap<>(owner.get(8,TimeUnit.SECONDS));
+            if (copy.get("termsSnapshot") instanceof JsonNode snapshot)
+                copy.put("termsSnapshot",snapshot.deepCopy());
+            return copy;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) throw failure;
+            if (e.getCause() instanceof Error error) throw error;
+            throw new IllegalStateException(e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException ignored) {
+            // 等待超时不取消先到的事务，客户端可用原请求号核对结果。
+        }
+        throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"投保结果待确认，请使用原请求号重试");
+    }
+
+    Map<String,Object> issueTransaction(long uid,long fid,long product,String key) {
         for (int attempt=1; ;attempt++) {
             try { return tx.execute(s -> issueOnce(uid,fid,product,key)); }
             catch (DuplicateKeyException e) { throw conflict("同一旅客同一航班仅限一份保单"); }

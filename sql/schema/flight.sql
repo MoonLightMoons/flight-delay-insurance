@@ -38,6 +38,7 @@ CREATE TABLE flight_identity (
     destination_airport_id BIGINT NOT NULL,
     scheduled_departure_local DATETIME(3) NOT NULL,
     PRIMARY KEY (flight_id),
+    KEY idx_flight_number_date (flight_number,flight_date,flight_id),
     UNIQUE KEY uk_flight_identity_natural (data_source, flight_date, carrier_id, flight_number,
         origin_airport_id, destination_airport_id, scheduled_departure_local),
     CONSTRAINT fk_flight_identity_carrier FOREIGN KEY (carrier_id) REFERENCES carrier (carrier_id),

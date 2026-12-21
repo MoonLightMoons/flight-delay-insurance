@@ -399,7 +399,7 @@ $jdbc = "$env:USERPROFILE/.m2/repository/com/mysql/mysql-connector-j/9.7.0/mysql
 java -cp $jdbc scripts/backend/RefreshRollup.java
 ~~~
 
-[刷新程序](../../scripts/backend/RefreshRollup.java) 读取[汇总定义](../../sql/schema/analytics-rollup.sql)和[天气样本定义](../../sql/schema/analytics-weather.sql)。命名锁串行执行。每月在独立事务内重建三种粒度，核对班数后提交。中断后原命令跳过已完成的月份。BTS 源数据修正后，命令末尾追加月份如 `2025-12`，重算该月并重建天气样本。更换数据集时同时调整快照日期、总量检查及页面快捷日期。汇总范围内默认使用已验证的 BTS 静态快照，资金统计继续读取实时流水视图。
+[刷新程序](../../scripts/backend/RefreshRollup.java) 读取[汇总定义](../../sql/schema/analytics-rollup.sql)和[天气样本定义](../../sql/schema/analytics-weather.sql)。命名锁串行执行。每月在独立事务内重建三种粒度，核对班数后提交。中断后原命令跳过已完成的月份。BTS 源数据修正后，命令末尾追加月份如 `2025-12`，重算该月并重建天气样本。更换数据集时同时调整快照日期、总量检查及页面快捷日期。汇总范围内默认使用已验证的 BTS 静态快照，资金统计使用实时维护的日汇总，关闭汇总时回退流水视图。
 
 等从库复制追平后，再按部署环境向视图定义者授予两张底表的 SELECT，向分析账号授予以下四个视图的 SELECT。保持原有四个视图授权。校验分析账号可读、从库只读、心跳在 60 秒内后，在本机 .env 启用 `ANALYTICS_ROLLUP=true` 并重启后端。默认关闭以兼容仅部署基础视图的环境。
 
@@ -419,3 +419,33 @@ FROM v_analytics_rollup GROUP BY grain;
 - D 保存逐日航线，M 保存整月航线。完整月份读 M，两端剩余天数读 D。跨月且没有完整月份时只读 D。样本量下限在合并后判断。每条航线先汇总成一行，再关联机场代码和天气事件。
 - 天气阈值默认严格大于 120 分钟。自定义非负阈值从 189,008 条正天气延误样本筛选，分母沿用汇总中的天气已知航班。有效到达且晚到不足 15 分钟的航班按天气延误 0 分钟计入。
 - 航班号、按航司筛航线、按机场筛航司等更细的交叉筛选使用原始视图，保留 5 秒执行限制。超时可缩小区间。
+
+
+## 精算问答与图表回归
+
+历史快照覆盖 [2024-01-01, 2026-01-01)。未指定时间的最近 30 天查询使用 [2025-12-02, 2026-01-01)。按年对比应分别查询两个自然年。POST /api/analytics/agent/queries 的 charts 与非空 results 一一对应，chart 兼容旧客户端的末次结果。前端把同维度同指标的柱状图按分类对齐，缺失项显示为横线，保留各次查询的明细表。超过 30 个分类时退回表格，超过 8 个扇区时使用柱状图。
+
+| 工具 | 参数 | 业务口径 |
+| --- | --- | --- |
+| get_severe_weather_routes | rankBy=MINUTES | 按有效班次天气延误分钟合计排名，默认最低样本 1，不套用严重天气阈值 |
+| get_severe_weather_routes | rankBy=RATE 或省略 | 天气延误严格超过阈值的班次除以已知天气班次，默认阈值 120 分钟、最低样本 30 |
+| get_settlement_ratios | groupBy=PRODUCT | 按产品代码合并版本，按资金流水 UTC 日统计模拟赔款和保费，分母为零时返回空比率 |
+
+在已有资金、投保和分析表的主库执行一次[产品结算视图脚本](../../sql/schema/analytics-settlement-product.sql)。复制后由运维核对视图定义者对资金流水和关联列的读取权限。定义者需要 insurance_policy 的 policy_id、product_id 和 insurance_product 的 product_id、product_code。仅给分析账号授予新视图的 SELECT。原日汇总视图保持不变。
+
+启用 ANALYTICS_ROLLUP 的环境还需部署[产品日汇总表和增量触发器](../../sql/schema/analytics-settlement-product-daily.sql)，完成[回填、授权和逐日核对](../sql-evidence/four-query-optimizations.md)后再切换应用。按日、月、产品查询均使用产品日汇总，原视图保留用于对账。
+
+### 复现步骤
+
+1. 运行 business 后端，启用团队分析从库、预聚合、条款库和真实模型。生产数据导入和运维操作不在回归脚本内。
+2. 设置 FDI_TEST_DIR 为私有测试资料目录，默认 local-docs。课设测试账号.txt 按用户名和密码两列用制表符分隔，含 admin 与 passenger。典型旅客账号.csv 含用户名、密码、示例保单号、理赔号，前五行使用不同旅客并包含已赔取消案例。两个文件均采用 UTF-8，禁止提交。
+3. 在仓库根目录运行 python -X utf8 scripts/backend/verify_ai.py。默认访问本机 18080，可用 FDI_TEST_PORT 指定端口。脚本会登录、只读查询、退出，并产生真实模型调用费用。断言或接口失败时以非零状态退出。
+4. 管理员在精算分析中依次提交脚本里的饼图、折线图和跨年问题，核对可见图形及两张分年表。自动脚本核对接口图表数据，不判断浏览器像素。
+
+2026-12-21 联调采用远端 MySQL 和本机业务服务。2025 年 12 月 BASIC、STD、PLUS 模拟保费分别为 67200、133560、234920 元，赔款分别为 24100、66600、224700 元，合计与原月报一致。2024 与 2025 航司准点率分别返回 15 和 14 行。历史回放数据可能因后续导入变化，回归按当次月报对账。
+
+## 分析读取和管理员监控
+
+管理员进入精算分析，点击“查看监控”调用 GET /api/analytics/monitor。primary 与 replica 返回连接状态、只读标志、慢日志开关与秒阈值。replica.age 为心跳距今秒数，不能直接等同于复制延迟。汇总启用时附带覆盖行数和最新日期。reports 为最近 200 次实际分析读取的耗时统计，cacheHits 和 reconciliation 统计本次进程启动以来的缓存命中及对账请求。checked 包含 mismatched，另计 missing。重复查看同一账户会重复计数。仅返回聚合指标。
+
+从库分析并行度为 2，公平排队最多 2 秒，超时返回 429。仅开启汇总且命中 BTS 聚合模板时，按 SQL、绑定值及上限合并并发读取。进程内缓存最多 64 项、20 秒，命中时要求原水位距今不足 60 秒。命中不会重新探测从库。资金和明细逐次读取。天气与结算可单独更新。实测见[分析与对账记录](../sql-evidence/reporting-reconciliation.md)。

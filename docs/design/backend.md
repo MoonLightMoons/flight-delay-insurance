@@ -65,6 +65,8 @@ python scripts/backend/start.py --gateway
 {"code":0,"message":"OK","data":{"policyId":"20","status":"ACTIVE","premiumAmount":"20.00","currency":"CNY"}}
 ```
 
+同一进程中，旅客、航班、产品与请求号完全相同的并发重试共享一次事务结果。等待线程最多等待 8 秒，超时返回 503，原事务可能仍在执行，客户端须沿用原请求号。事务结束后再次请求会重新核对数据库。跨实例仍通过旅客行锁与唯一约束防重。见[32、64 路投保并发实测](../sql-evidence/policy-concurrency.md)。
+
 在 `GET /api/policies?status=ACTIVE` 查看列表，`GET /api/policies/{policyId}` 核对 `termsSnapshot`。旅客详情按保单号和本人旅客号查询，保险管理员详情按唯一保单号直接查询。同一旅客同一航班换请求号再次购买返回 409。用 `POST /api/policy-questions` 提交 `{"policyId":"20","question":"晚到两小时能赔多少？"}`。正式业务后端核对本人保单，提供签发版本及航班事实，再调用同一 Java 进程内的 `PolicyQuestionService`。按[问答指南](../../scripts/policy/README.md)在业务进程配置 Qdrant、Embedding 和可选模型环境变量。问答兼容接口仅供独立 `rag-acceptance` 验收进程使用，必须显式启用并绑定本机回环地址，在业务 profile 下禁止注册。业务接口不依赖 18084 端口。检索服务未配置或不可用时返回 503，保单查询与清算独立运行。
 
 ### 3.3 运控事件触发按单理赔
@@ -94,7 +96,7 @@ python scripts/backend/start.py --gateway
 
 旅客读取 `GET /api/wallets/{walletId}`。用 `GET /api/fund-transactions?walletId=1&policyId=20&from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z` 查保费和赔款。管理端可改用 reserveId，两种账户二选一。可选 `businessType=PREMIUM` 或 `PAYOUT`。以钱包视角，保费 OUT，赔款 IN。准备金视角方向相反。
 
-`GET /api/finance/reconciliation` 接收相同的账户与时间区间。区间按流水入账 UTC 时间计算。实际期末减去期初加净变动即差额。缺独立盘点快照时差额为 null。复核 SQL 见[核对脚本](../../sql/ops/backend-reconcile.sql)。
+`GET /api/finance/reconciliation` 接收相同的账户与时间区间。区间按流水入账 UTC 时间计算。实际期末减去期初加净变动即差额。同一只读可重复读事务中，期初取不晚于起点的最近快照，加上从快照到起点的净变动。期末取不早于终点的最近快照，减去从终点到快照的净变动。各段均左闭右开。openingSource 和 closingSource 分别标记精确快照 SNAPSHOT、推算 DERIVED 或缺失 MISSING。openingAnchor 和 closingAnchor 为实际快照 UTC 时间。缺任一侧时差额为 null。推算时差额反映两个快照间的整体偏差，不能据此定位差异发生在所选月份。复核 SQL 见[核对脚本](../../sql/ops/backend-reconcile.sql)。
 
 ## 4. 统计与 AI 工具交接
 

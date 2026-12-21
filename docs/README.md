@@ -15,7 +15,7 @@
 | 调试条款问答 | [资料来源](ai/rag-sources.md) · [理赔评测集](ai/rag-evaluation.md) · [投保与问答实测](sql-evidence/policy/README.md) |
 | 核对验收进度 | [第一阶段交付物](plans/01-data-and-design.md) · [实验记录索引](sql-evidence/README.md) · [复制与恢复方案](database/operations.md) |
 
-共享开发库已部署 15 张正式表。首次联调先核对目标库与 TLS 会话，空库初始化步骤仅用于新分配的隔离库。
+共享开发库已部署 24 张表和 10 个视图，见[全局 ER 总图](design/er-overview.svg)。首次联调先核对目标库与 TLS 会话，空库初始化步骤仅用于新分配的隔离库。
 
 ## 1. 业务模块划分
 
