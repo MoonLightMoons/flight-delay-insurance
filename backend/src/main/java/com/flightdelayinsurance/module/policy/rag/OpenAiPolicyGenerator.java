@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -67,6 +68,8 @@ public final class OpenAiPolicyGenerator implements PolicyGenerator {
         payload.put("model", chat.model());
         payload.put("temperature", 0);
         payload.put("max_tokens", 340);
+        boolean deepSeek = "api.deepseek.com".equalsIgnoreCase(URI.create(chat.base()).getHost());
+        if (deepSeek) payload.putObject("thinking").put("type", "disabled");
         ArrayNode messages = payload.putArray("messages");
         messages.add(message("system", INSTRUCTION));
         messages.add(message("user", "旅客问题 几时可以开始使用保障\n引用 EX-6 样例在保单生效后开始承担责任。"));
@@ -76,9 +79,9 @@ public final class OpenAiPolicyGenerator implements PolicyGenerator {
         Function<ObjectNode, JsonNode> send = format -> call(chat, payload, format, cfg.chatTimeoutMs());
         JsonNode response;
         try {
-            response = send.apply(jsonSchema);
+            response = send.apply(deepSeek ? jsonObject : jsonSchema);
         } catch (PolicyRagException e) {
-            if (e.status() != null && (e.status() == 400 || e.status() == 422)) response = send.apply(jsonObject);
+            if (!deepSeek && e.status() != null && (e.status() == 400 || e.status() == 422)) response = send.apply(jsonObject);
             else {
                 LOG.warn("条款解释模型调用失败：{}", e.getMessage());
                 throw e;

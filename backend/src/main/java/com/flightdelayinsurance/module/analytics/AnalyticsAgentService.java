@@ -268,6 +268,9 @@ public class AnalyticsAgentService {
         ObjectNode body = json.createObjectNode();
         body.put("model", settings.model());
         body.put("temperature", settings.temperature());
+        // 工具调用轮次只回传结构化结果，不保留推理内容。
+        if ("api.deepseek.com".equalsIgnoreCase(URI.create(settings.base()).getHost()))
+            body.putObject("thinking").put("type", "disabled");
         ArrayNode list = body.putArray("messages");
         for (ObjectNode item : messages) list.add(item);
         if (tools) {
