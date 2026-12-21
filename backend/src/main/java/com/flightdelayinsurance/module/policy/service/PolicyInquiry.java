@@ -44,8 +44,8 @@ public final class PolicyInquiry {
 
         String fid=policy==null ? q.flightId() : (String)policy.get("flightId");
         if (fid==null) return data;
-        var flight=dao.questionFlight(id(fid));
-        if (flight==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无对应的模拟航班");
+        var flight=dao.questionFlight(id(fid),policy!=null);
+        if (flight==null) throw new BusinessException(HttpStatus.NOT_FOUND,"查无对应航班");
         var context=data.putObject("context").put("source",policy==null?"PRODUCT":"POLICY")
                 .put("flightStatus",(String)flight.get("flightStatus"));
         if (policy!=null) {

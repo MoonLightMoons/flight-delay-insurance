@@ -31,9 +31,9 @@ public interface PolicyMapper {
         FROM flight_identity i JOIN flight_schedule s
             ON s.flight_date=i.flight_date AND s.flight_id=i.flight_id AND s.data_source=i.data_source
         JOIN airport a ON a.airport_id=i.origin_airport_id
-        WHERE i.flight_id=#{id} AND i.data_source='SIMULATED'
+        WHERE i.flight_id=#{id} AND (i.data_source='SIMULATED' OR (#{ownedPolicy} AND i.data_source='BTS'))
         """)
-    Map<String,Object> questionFlight(long id);
+    Map<String,Object> questionFlight(long id, boolean ownedPolicy);
 
     @Select(PRODUCT+" WHERE status='ACTIVE' ORDER BY product_id LIMIT #{offset},#{size}")
     List<Map<String,Object>> products(long offset,int size);
