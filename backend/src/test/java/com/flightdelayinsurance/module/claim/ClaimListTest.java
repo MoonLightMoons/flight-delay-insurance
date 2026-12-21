@@ -29,7 +29,7 @@ class ClaimListTest {
         controller.list(admin,page,null,null,true);
         assertTrue(mockingDetails(db).getInvocations().stream().anyMatch(call -> {
             String sql=call.getArgument(0);
-            return sql.startsWith("SELECT COUNT") && sql.contains("JOIN insurance_policy") && sql.contains("EXISTS");
+            return sql.startsWith("SELECT COUNT") && sql.contains("JOIN insurance_policy") && sql.contains("HAVING COUNT(*)>1") && sql.contains("v.latest>old_event.version");
         }));
     }
 }
