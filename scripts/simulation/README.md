@@ -77,3 +77,19 @@ JOIN sim_insurance_claim c USING(policy_id) GROUP BY p.product_code;
 5 万名旅客各 10 单。50 万条理赔中延误赔付 20,315 笔、取消赔付 7,420 笔、未达门槛 472,265 笔。共 4,365 条申诉、527,735 条流水、100,002 条盘点快照。保费 10,823,190 元，赔款 6,557,100 元，期末准备金 104,266,090 元。钱包、准备金及期末快照核对通过。按 information_schema.tables 统计，11 张仿真表数据及索引约 0.907 GiB。从库连接返回 08S01，复制进度待核验。
 
 正式表迁移完成后，首次核对发现 49,676 条盘点金额误用初始值，已按来源逐条修正并限定初始化仅用于钱包和准备金。两次全量比对通过后清理了 11 张暂存表。清理后主库共有 500,002 份保单、500,002 条理赔、527,738 笔流水，待调度事件为零。原钱包 5,160 元，原准备金 999,840 元。
+
+## 历史旅客登录账号
+
+适用范围为正式表中的 BTS-SIM-500K-V1 批次。账号名从 passenger00001 到 passenger50000，后五位加 10000000 得到旅客 ID。角色为 PASSENGER，登录后按原有旅客和钱包关联查询。已完成导入的环境直接使用本机留存的清单。
+
+首次部署在仓库根目录运行，使用具备临时表权限、项目库读取权限和 app_user 插入权限的开发账号。连接配置沿用上面的迁移程序。
+
+~~~powershell
+python -X utf8 scripts/simulation/passenger_accounts.py
+$jdbc = "$env:USERPROFILE/.m2/repository/com/mysql/mysql-connector-j/9.7.0/mysql-connector-j-9.7.0.jar"
+java -cp $jdbc scripts/simulation/ImportPassengers.java
+~~~
+
+[生成程序](passenger_accounts.py) 为每名旅客生成独立随机密码和 16 字节盐，沿用后端 PBKDF2-HMAC-SHA256、600000 次迭代及 256 位输出。每 500 行保存进度，中断后在同一工作目录重跑。完整清单位于 Git 忽略的 local-docs/旅客账号.csv。已存在该文件时生成程序会停止。
+
+[导入程序](ImportPassengers.java) 先核对本机清单和进度文件，再将编号、用户名和摘要批量写入会话临时表。核对旅客来源、钱包、角色、登录状态及账号冲突后，在同一事务内插入缺失账号并比对全部 50000 组绑定。导入失败时保留清单和进度文件，重新运行导入程序。核验通过后可清理本机的 local-docs/旅客账号生成进度.tsv。凭据清单仅供本机使用。
