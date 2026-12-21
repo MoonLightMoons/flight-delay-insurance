@@ -4,11 +4,11 @@
 
 
 - 负责人：hjy（公共架构、查询与精算分析）
-- 更新日期：2026-12-17（第一阶段联审稿）
+- 更新日期：2026-12-21（按远端主库核对 ER 图）
 - 范围：五大业务模块共享的数据契约、模块依赖、接口和全局 ER 图
 - 依据：[项目 README](../../README.md)、[模块与接口开发约定](../README.md)、[第一阶段计划](../plans/01-data-and-design.md)
 
-远端开发库已部署 15 张核心表。下文列出跨模块字段、关联和接口设计。实际建表与事务验证见[航班入库记录](../sql-evidence/flight-import-and-query.md)和[理赔清算记录](../sql-evidence/settlement.md)。接口联审与并发验证进度见第 6 节。
+远端开发库已部署 24 张表和 10 个视图。下文列出跨模块字段、关联和接口设计。实际建表与事务验证见[航班入库记录](../sql-evidence/flight-import-and-query.md)和[理赔清算记录](../sql-evidence/settlement.md)。接口联审与并发验证进度见第 6 节。
 
 ## 1. 开发环境与系统架构
 
@@ -112,147 +112,335 @@ BTS 原始 HHMM 属于当地钟表时刻。跨午夜、时区、夏令时和 `24
 
 分析使用 15 分钟统计阈值，保险赔付使用保单快照内独立的阈值、取消条件及免责规则。例如 15 分钟迟到不必然符合 120 分钟赔付档。航班状态变更事件应包含 `flightId`、`eventId`、`version`、`status`、`arrivalDelayMinutes`、`occurredAt` 及归因信息；是否满足最终触发条件由 claim 模块判断。
 
-## 3. 全局 ER 图初稿
+## 3. 全局 ER 图
 
-图中关系表达业务基数。15 张表的建表顺序见[数据库环境](../database/environment.md)。analytics 复用事实主表及聚合查询。
+![航班、投保、理赔、资金与分析表关系总览](er-overview.svg)
+
+[打开矢量总图](er-overview.svg) · [建表脚本](../../sql/schema/) · [分析与对账验证](../sql-evidence/reporting-reconciliation.md)
+
+2026-12-21 按主库元数据核对了 **24 张表、184 个字段、25 个外键约束和 10 个视图**。原有 15 张核心表之外，由 [backend.sql](../../sql/schema/backend.sql) 增加 5 张表，另有 4 张分析表。视图不计入实体数。
+
+| 数据域 | 表数 | 实体表 |
+| --- | ---: | --- |
+| 航班、计划与运控 | 8 | `carrier`、`airport`、`aircraft`、`flight_identity`、`flight_schedule`、`flight_delay_cause`、`flight_plan_utc`、`flight_operation_log` |
+| 旅客、登录与投保 | 5 | `app_user`、`app_session`、`passenger`、`insurance_product`、`insurance_policy` |
+| 判责、分发与申诉 | 3 | `claim_dispatch`、`insurance_claim`、`claim_appeal` |
+| 双边流水与余额快照 | 4 | `passenger_wallet`、`insurance_reserve`、`fund_transaction`、`account_checkpoint` |
+| 航班聚合、结算与复制心跳 | 4 | `analytics_rollup`、`analytics_weather`、`analytics_settlement_product_daily`、`analytics_watermark` |
+
+下图中，实线表示物理外键，虚线表示逻辑关联。双竖线表示恰好一条，圆圈表示允许零条，叉形表示多条。跨图引用只展示表名。PK 为主键，同表多个 PK 字段组成联合主键。FK 为外键，UK 仅标单列唯一键，字段类型省略长度和精度。
+
+### 3.1 航班、计划与运控
+
+标识表用两个机场外键区分起点和终点。月分区明细按 `(flight_date, flight_id)` 定位，飞机可空。标识与明细的一一对应由导入和写入事务维护。模拟计划的 `created_by` 指向系统账号。运控日志按 `(flight_id, version)` 防重。
 
 ```mermaid
 erDiagram
-    CARRIER ||--o{ FLIGHT_IDENTITY : operates
-    AIRPORT ||--o{ FLIGHT_IDENTITY : origin
-    AIRPORT ||--o{ FLIGHT_IDENTITY : destination
-    FLIGHT_IDENTITY ||..|| FLIGHT_SCHEDULE : "logical one-to-one"
-    AIRCRAFT o|..o{ FLIGHT_SCHEDULE : "logical assigned"
-    FLIGHT_IDENTITY ||--o| FLIGHT_DELAY_CAUSE : has
-    FLIGHT_IDENTITY ||--o{ FLIGHT_OPERATION_LOG : changes
-    FLIGHT_IDENTITY ||--o{ INSURANCE_POLICY : insured
-    PASSENGER ||--o{ INSURANCE_POLICY : buys
-    INSURANCE_PRODUCT ||--o{ INSURANCE_POLICY : version_snapshot
-    INSURANCE_POLICY ||--o| INSURANCE_CLAIM : triggers
-    FLIGHT_OPERATION_LOG ||--o{ INSURANCE_CLAIM : supports
-    INSURANCE_CLAIM ||--o{ CLAIM_APPEAL : appealed
-    PASSENGER ||--o| PASSENGER_WALLET : owns
-    INSURANCE_RESERVE ||--o{ INSURANCE_PRODUCT : funds
-    INSURANCE_RESERVE ||--o{ INSURANCE_POLICY : locked_reserve
-    INSURANCE_RESERVE ||--o{ FUND_TRANSACTION : posts
-    PASSENGER_WALLET ||--o{ FUND_TRANSACTION : posts
-    INSURANCE_POLICY ||--o{ FUND_TRANSACTION : settlement
-    INSURANCE_CLAIM o|--o| FUND_TRANSACTION : payout
-
-    CARRIER {
+    flight_identity ||--o| flight_delay_cause : "归因"
+    carrier ||--o{ flight_identity : "执飞"
+    airport ||--o{ flight_identity : "到达"
+    airport ||--o{ flight_identity : "起飞"
+    flight_identity ||--o{ flight_operation_log : "记录"
+    flight_identity ||--o| flight_plan_utc : "计划"
+    app_user ||--o{ flight_plan_utc : "创建"
+    flight_identity ||..|| flight_schedule : "日期与标识"
+    aircraft o|..o{ flight_schedule : "执行航班"
+    carrier {
         bigint carrier_id PK
-        string bts_carrier_code
+        int bts_dot_id UK "可空"
+        varchar bts_carrier_code
+        varchar carrier_name "可空"
     }
-    AIRPORT {
+    airport {
         bigint airport_id PK
-        string airport_code
-        string time_zone
+        int bts_airport_id UK "可空"
+        varchar airport_code
+        varchar airport_name "可空"
+        varchar time_zone "可空"
     }
-    AIRCRAFT {
+    aircraft {
         bigint aircraft_id PK
-        string tail_number
+        varchar tail_number UK
+        varchar aircraft_type "可空"
     }
-    FLIGHT_IDENTITY {
+    flight_identity {
         bigint flight_id PK
         date flight_date
+        varchar data_source
         bigint carrier_id FK
+        varchar flight_number
         bigint origin_airport_id FK
         bigint destination_airport_id FK
-        string data_source
-        string flight_number
         datetime scheduled_departure_local
     }
-    FLIGHT_SCHEDULE {
+    flight_schedule {
         date flight_date PK
         bigint flight_id PK
+        varchar data_source
         bigint carrier_id
         bigint origin_airport_id
         bigint destination_airport_id
-        bigint aircraft_id
-        string status
-        int arrival_delay_minutes
-        string data_source
-        string delay_status
+        bigint aircraft_id "可空"
+        datetime scheduled_departure_local
+        smallint scheduled_departure_hhmm
+        smallint scheduled_arrival_hhmm
+        smallint actual_departure_hhmm "可空"
+        smallint actual_arrival_hhmm "可空"
+        datetime actual_departure_at_utc "可空"
+        datetime actual_arrival_at_utc "可空"
+        int departure_delay_minutes "可空"
+        int arrival_delay_minutes "可空"
+        varchar status
+        varchar delay_status
+        char cancellation_code "可空"
+        bigint version
     }
-    FLIGHT_DELAY_CAUSE {
+    flight_delay_cause {
         bigint flight_id PK, FK
-        int carrier_delay_minutes
-        int weather_delay_minutes
-        int nas_delay_minutes
-        int security_delay_minutes
-        int late_aircraft_delay_minutes
+        int carrier_delay_minutes "可空"
+        int weather_delay_minutes "可空"
+        int nas_delay_minutes "可空"
+        int security_delay_minutes "可空"
+        int late_aircraft_delay_minutes "可空"
     }
-    FLIGHT_OPERATION_LOG {
+    flight_plan_utc {
+        bigint flight_id PK, FK
+        datetime departure_at
+        datetime arrival_at
+        bigint created_by FK
+    }
+    flight_operation_log {
         bigint event_id PK
         bigint flight_id FK
         bigint version
+        varchar operator_ref
+        varchar previous_status
+        varchar status
+        json change_detail
         datetime occurred_at
     }
-    PASSENGER {
-        bigint passenger_id PK
+```
+
+### 3.2 旅客、登录与投保
+
+只有旅客角色关联旅客档案，`app_user.passenger_id` 可空且唯一。产品按 `(product_code, terms_version)` 区分版本。保单冻结条款和准备金归属，`(passenger_id, flight_id)` 防止重复投保，`(passenger_id, request_id)` 支持幂等重试。
+
+```mermaid
+erDiagram
+    app_user ||--o{ app_session : "登录"
+    passenger o|--o| app_user : "绑定"
+    flight_identity ||--o{ insurance_policy : "承保"
+    passenger ||--o{ insurance_policy : "投保"
+    insurance_product ||--o{ insurance_policy : "条款版本"
+    insurance_reserve ||--o{ insurance_policy : "锁定准备金"
+    insurance_reserve ||--o{ insurance_product : "提供资金"
+    app_user {
+        bigint user_id PK
+        varchar username UK
+        char password_hash
+        varchar role_code
+        bigint passenger_id FK, UK "可空"
+        tinyint enabled
     }
-    INSURANCE_PRODUCT {
+    app_session {
+        binary token_hash PK
+        bigint user_id FK
+        datetime expires_at
+    }
+    passenger {
+        bigint passenger_id PK
+        varchar account_ref UK
+        varchar display_name
+        varchar status
+        datetime created_at
+    }
+    insurance_product {
         bigint product_id PK
         bigint reserve_id FK
+        varchar product_code
+        varchar product_name
+        varchar terms_version
         decimal premium_amount
-        string status
+        char currency
+        int cutoff_minutes
+        int delay_threshold_minutes
+        decimal payout_amount
+        decimal cancellation_amount
+        int coverage_hours
+        varchar exclusion_text
+        varchar status
+        datetime created_at
     }
-    INSURANCE_POLICY {
+    insurance_policy {
         bigint policy_id PK
         bigint passenger_id FK
         bigint flight_id FK
         bigint product_id FK
         bigint reserve_id FK
-        json terms_snapshot
+        char request_id
+        char request_hash
         decimal premium_amount
-        string status
+        char currency
+        json terms_snapshot
+        datetime created_at
+        datetime effective_at "可空"
+        datetime expires_at
+        varchar status
     }
-    INSURANCE_CLAIM {
+```
+
+### 3.3 判责、分发与申诉
+
+每个事件最多有一条分发任务，`after_policy_id` 是续跑游标。一个事件可支撑多件理赔，每份保单最多一件理赔。案件可有多次历史申诉，生成列 `open_claim_id` 的唯一约束限制同时在办的申诉。
+
+```mermaid
+erDiagram
+    insurance_claim ||--o{ claim_appeal : "申诉"
+    flight_operation_log ||--o| claim_dispatch : "分发"
+    flight_operation_log ||--o{ insurance_claim : "判责"
+    insurance_policy ||--o| insurance_claim : "出险"
+    claim_dispatch {
+        bigint event_id PK, FK
+        bigint after_policy_id
+        tinyint completed
+        datetime next_attempt
+    }
+    insurance_claim {
         bigint claim_id PK
         bigint policy_id FK, UK
         bigint event_id FK
+        varchar status
+        varchar reason_code
         decimal payout_amount
-        string status
+        varchar reviewer_ref "可空"
+        varchar review_note "可空"
+        datetime created_at
+        datetime updated_at
+        datetime paid_at "可空"
     }
-    CLAIM_APPEAL {
+    claim_appeal {
         bigint appeal_id PK
         bigint claim_id FK
-        string status
+        char request_id
+        char request_hash
+        varchar reason
+        varchar evidence_ref "可空"
+        varchar status
+        varchar reviewer_ref "可空"
+        varchar review_note "可空"
+        datetime submitted_at
+        datetime reviewed_at "可空"
+        bigint open_claim_id UK "可空"
     }
-    PASSENGER_WALLET {
+```
+
+### 3.4 双边流水与余额快照
+
+`PREMIUM` 从钱包转到准备金，`PAYOUT` 反向转账。`(business_type, policy_id)` 限制每张保单同类流水至多一笔。保费的 `claim_id` 为空，赔款用 `(claim_id, policy_id)` 复合外键校验案件归属。每条快照仅关联钱包或准备金之一，账户与 `as_of` 联合唯一。
+
+```mermaid
+erDiagram
+    passenger_wallet o|--o{ account_checkpoint : "钱包快照"
+    insurance_reserve o|--o{ account_checkpoint : "准备金快照"
+    insurance_claim o|--o| fund_transaction : "赔付归属"
+    insurance_policy ||--o{ fund_transaction : "结算"
+    insurance_reserve ||--o{ fund_transaction : "记账"
+    passenger_wallet ||--o{ fund_transaction : "记账"
+    passenger ||--o| passenger_wallet : "拥有"
+    passenger_wallet {
         bigint wallet_id PK
         bigint passenger_id FK, UK
+        char currency
         decimal balance_amount
-        string currency
     }
-    INSURANCE_RESERVE {
+    insurance_reserve {
         bigint reserve_id PK
+        char currency
         decimal balance_amount
-        string currency
     }
-    FUND_TRANSACTION {
+    fund_transaction {
         bigint transaction_id PK
         bigint reserve_id FK
         bigint wallet_id FK
         bigint policy_id FK
-        bigint claim_id FK
-        string business_type
-        string currency
+        bigint claim_id FK, UK "可空"
+        varchar business_type
+        char currency
         decimal amount
         datetime occurred_at
     }
+    account_checkpoint {
+        bigint checkpoint_id PK
+        bigint wallet_id FK "可空"
+        bigint reserve_id FK "可空"
+        datetime as_of
+        decimal balance_amount
+    }
 ```
 
-| 模块 | 表与重要约束 |
+### 3.5 航班聚合、结算与复制心跳
+
+分析表不设物理外键。`analytics_rollup` 按航司日 C、航线日 D、航线月 M 聚合，未使用的维度填 0。天气样本来自 BTS 有效到达且晚到至少 15 分钟、天气延误大于 0 的航班。产品日汇总由流水插入触发器在同一事务中更新。心跳独立维护，用于判断从库数据是否足够新。
+
+```mermaid
+erDiagram
+    flight_schedule ||..o| analytics_weather : "天气样本"
+    insurance_product ||..o{ analytics_settlement_product_daily : "产品维度"
+    analytics_rollup {
+        char grain PK
+        date flight_date PK
+        smallint carrier_id PK
+        int origin_airport_id PK
+        int destination_airport_id PK
+        int total
+        int eligible
+        int delay_count
+        int cancelled
+        int diverted
+        bigint positive_minutes
+        bigint delayed_minutes
+        int weather_known
+        int weather_events
+        int severe
+        int cause_known
+        bigint carrier_minutes
+        bigint weather_minutes
+        bigint nas_minutes
+        bigint security_minutes
+        bigint late_minutes
+    }
+    analytics_weather {
+        date flight_date PK
+        bigint flight_id PK
+        int origin_airport_id
+        int destination_airport_id
+        int minutes
+    }
+    analytics_settlement_product_daily {
+        date settled_on PK
+        bigint product_id PK
+        char currency PK
+        bigint premium_count
+        decimal premium_amount
+        bigint payout_count
+        decimal payout_amount
+    }
+    analytics_watermark {
+        tinyint id PK
+        datetime as_of
+    }
+```
+
+### 3.6 分析视图与数据来源
+
+| 读取路径 | 对应视图 |
 | --- | --- |
-| flight（7 张） | `carrier`、`airport`、`aircraft`、`flight_identity`、`flight_schedule`、`flight_delay_cause`、`flight_operation_log`；自然键去重，`(flight_id, version)` 日志唯一，调度明细与标识 1:1 |
-| policy（3 张） | `passenger`、`insurance_product`、`insurance_policy`；`UNIQUE(passenger_id, flight_id)`，产品保留条款版本，保单以 `reserve_id` 保存投保时的准备金归属，快照保存金额、币种、延误阈值、免责及赔付规则 |
-| claim（2 张） | `insurance_claim`、`claim_appeal`；`UNIQUE(policy_id)`，同一案件记录多次历史申诉，限制同一案件同时存在一条未结束的申诉；仅允许旅客对本人 REJECTED 案件发起申诉，受理通过后案件转回 PENDING |
-| finance（3 张） | `insurance_reserve`、`passenger_wallet`、`fund_transaction`；旅客钱包唯一，余额非负。每笔保费/赔付有且仅有一条结算流水，使用 `UNIQUE(business_type, policy_id)` 保证单次同类业务防重，赔付同时关联唯一 `claim_id`，保费的 `claim_id` 为 NULL；校验案件对应保单、钱包与准备金归属 |
+| 航班、延误归因和机场 | `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_airports` |
+| 航班汇总与天气样本 | `v_analytics_rollup`、`v_analytics_rollup_routes`、`v_analytics_weather` |
+| 流水日统计、产品明细聚合和产品日汇总 | `v_analytics_settlement_daily`、`v_analytics_settlement_product`、`v_analytics_settlement_product_daily` |
+| 复制心跳 | `v_analytics_watermark` |
 
-共 15 张正式表（含 1 张航班全局标识表），符合至少 10 张核心业务表的数量要求。理赔、申诉通过保单追溯旅客和航班；资金流水的 `policy_id` 与赔付的 `claim_id` 均用于账务溯源，必须在事务内核验一致；准备金及钱包的币种与保单快照一致。流水展示双方账户、一笔精确金额、业务类型（PREMIUM 为钱包至准备金，PAYOUT 为准备金至钱包），按账户视角推导 IN/OUT；双边余额对账使用同一业务流水。
-
-按 flight.sql → reserve.sql → policy.sql → claim.sql → finance.sql 执行。理赔引用本次判责的运控日志，申诉以生成列限制同一案件同时只受理一次。赔付以 (claim_id, policy_id) 复合外键校验归属。
+[两年航班汇总](../../sql/schema/analytics-rollup.sql)读取航班明细与延误归因，[天气样本](../../sql/schema/analytics-weather.sql)保留可重新设定阈值的分钟值。[产品日汇总](../../sql/schema/analytics-settlement-product-daily.sql)从流水经保单取得产品编号，视图再关联产品编码。账户对账始终读取主库快照与流水。
 
 ## 4. 模块依赖与事务边界
 

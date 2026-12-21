@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1070" viewBox="0 0 1700 1070" font-family="Microsoft YaHei, PingFang SC, sans-serif" fill="#132d46">
+<title>航班运控与航延险 · 24 张表关系总览</title>
+<defs><marker id="head" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#526b84"/></marker></defs>
+<rect width="1700" height="1070" fill="#f5f8fc"/>
+<text x="40" y="56" font-size="34" fill="#132d46" font-weight="700" text-anchor="start">航班运控与航延险    /    数据关系总览</text>
+<text x="1660" y="53" font-size="20" fill="#455f78" font-weight="500" text-anchor="end">MySQL    ·    24 张表    /    25 个外键    /    10 个视图</text>
+<text x="40" y="99" font-size="18" fill="#175ca3" font-weight="600" text-anchor="start">●  航班与运控</text>
+<text x="198" y="99" font-size="18" fill="#6548a4" font-weight="600" text-anchor="start">●  身份与会话</text>
+<text x="356" y="99" font-size="18" fill="#00695e" font-weight="600" text-anchor="start">●  保险与理赔</text>
+<text x="514" y="99" font-size="18" fill="#a44b15" font-weight="600" text-anchor="start">●  资金与对账</text>
+<text x="1660" y="99" font-size="18" fill="#455f78" font-weight="400" text-anchor="end">实线从被引用表指向外键所在表     /     虚线表示逻辑关联     /     基数与完整字段见分图</text>
+<rect x="40" y="136" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="170" y="178" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">飞机</text>
+<text x="170" y="209" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">aircraft</text>
+<rect x="380" y="136" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="510" y="178" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">航班分区明细</text>
+<text x="510" y="209" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">flight_schedule</text>
+<rect x="720" y="136" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="850" y="178" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">航空公司</text>
+<text x="850" y="209" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">carrier</text>
+<rect x="1060" y="136" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="1190" y="178" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">机场</text>
+<text x="1190" y="209" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">airport</text>
+<rect x="1400" y="136" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="1530" y="178" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">延误归因</text>
+<text x="1530" y="209" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">flight_delay_cause</text>
+<rect x="40" y="312" width="260" height="96" rx="12" fill="white" stroke="#6548a4" stroke-width="2"/>
+<text x="170" y="354" font-size="23" fill="#6548a4" font-weight="700" text-anchor="middle">登录会话</text>
+<text x="170" y="385" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">app_session</text>
+<rect x="380" y="312" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="510" y="354" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">模拟航班计划</text>
+<text x="510" y="385" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">flight_plan_utc</text>
+<rect x="720" y="312" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="850" y="354" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">航班标识</text>
+<text x="850" y="385" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">flight_identity</text>
+<rect x="1060" y="312" width="260" height="96" rx="12" fill="white" stroke="#175ca3" stroke-width="2"/>
+<text x="1190" y="354" font-size="23" fill="#175ca3" font-weight="700" text-anchor="middle">运控事件</text>
+<text x="1190" y="385" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">flight_operation_log</text>
+<rect x="1400" y="312" width="260" height="96" rx="12" fill="white" stroke="#00695e" stroke-width="2"/>
+<text x="1530" y="354" font-size="23" fill="#00695e" font-weight="700" text-anchor="middle">理赔调度</text>
+<text x="1530" y="385" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">claim_dispatch</text>
+<rect x="40" y="488" width="260" height="96" rx="12" fill="white" stroke="#6548a4" stroke-width="2"/>
+<text x="170" y="530" font-size="23" fill="#6548a4" font-weight="700" text-anchor="middle">系统账号</text>
+<text x="170" y="561" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">app_user</text>
+<rect x="380" y="488" width="260" height="96" rx="12" fill="white" stroke="#6548a4" stroke-width="2"/>
+<text x="510" y="530" font-size="23" fill="#6548a4" font-weight="700" text-anchor="middle">旅客</text>
+<text x="510" y="561" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">passenger</text>
+<rect x="720" y="488" width="260" height="96" rx="12" fill="white" stroke="#00695e" stroke-width="2"/>
+<text x="850" y="530" font-size="23" fill="#00695e" font-weight="700" text-anchor="middle">保单</text>
+<text x="850" y="561" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">insurance_policy</text>
+<rect x="1060" y="488" width="260" height="96" rx="12" fill="white" stroke="#00695e" stroke-width="2"/>
+<text x="1190" y="530" font-size="23" fill="#00695e" font-weight="700" text-anchor="middle">理赔案件</text>
+<text x="1190" y="561" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">insurance_claim</text>
+<rect x="1400" y="488" width="260" height="96" rx="12" fill="white" stroke="#00695e" stroke-width="2"/>
+<text x="1530" y="530" font-size="23" fill="#00695e" font-weight="700" text-anchor="middle">申诉</text>
+<text x="1530" y="561" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">claim_appeal</text>
+<rect x="40" y="664" width="260" height="96" rx="12" fill="white" stroke="#a44b15" stroke-width="2"/>
+<text x="170" y="706" font-size="23" fill="#a44b15" font-weight="700" text-anchor="middle">余额快照</text>
+<text x="170" y="737" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">account_checkpoint</text>
+<rect x="380" y="664" width="260" height="96" rx="12" fill="white" stroke="#a44b15" stroke-width="2"/>
+<text x="510" y="706" font-size="23" fill="#a44b15" font-weight="700" text-anchor="middle">旅客钱包</text>
+<text x="510" y="737" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">passenger_wallet</text>
+<rect x="720" y="664" width="260" height="96" rx="12" fill="white" stroke="#a44b15" stroke-width="2"/>
+<text x="850" y="706" font-size="23" fill="#a44b15" font-weight="700" text-anchor="middle">准备金</text>
+<text x="850" y="737" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">insurance_reserve</text>
+<rect x="1060" y="664" width="260" height="96" rx="12" fill="white" stroke="#a44b15" stroke-width="2"/>
+<text x="1190" y="706" font-size="23" fill="#a44b15" font-weight="700" text-anchor="middle">资金流水</text>
+<text x="1190" y="737" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">fund_transaction</text>
+<rect x="1400" y="664" width="260" height="96" rx="12" fill="white" stroke="#00695e" stroke-width="2"/>
+<text x="1530" y="706" font-size="23" fill="#00695e" font-weight="700" text-anchor="middle">保险产品</text>
+<text x="1530" y="737" font-size="18" fill="#243f56" font-weight="500" text-anchor="middle">insurance_product</text>
+<path d="M300 184H378" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M300 184H378" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" stroke-dasharray="7 5"/>
+<path d="M770 312V254H510V234" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M770 312V254H510V234" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" stroke-dasharray="7 5"/>
+<path d="M850 232V310" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M850 232V310" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1140 232V253H910V310" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1140 232V253H910V310" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1240 232V278H952V310" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1240 232V278H952V310" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M980 329H1017V298H1530V234" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M980 329H1017V298H1530V234" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M720 360H642" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M720 360H642" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M980 360H1058" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M980 360H1058" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1320 360H1398" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1320 360H1398" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M170 488V410" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M170 488V410" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M230 488V451H510V410" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M230 488V451H510V410" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M380 536H302" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M380 536H302" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M640 536H718" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M640 536H718" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M850 408V486" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M850 408V486" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1190 408V486" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1190 408V486" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M980 536H1058" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M980 536H1058" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1320 536H1398" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1320 536H1398" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M510 584V662" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M510 584V662" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M850 664V586" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M850 664V586" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1190 584V662" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1190 584V662" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M1530 664V608H933V586" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M1530 664V608H933V586" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M973 584V640H1120V662" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M973 584V640H1120V662" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M980 712H1058" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M980 712H1058" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M380 712H302" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M380 712H302" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M510 760V794H1190V762" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M510 760V794H1190V762" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M915 760V831H1530V762" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M915 760V831H1530V762" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<path d="M787 760V831H170V762" fill="none" stroke="#f5f8fc" stroke-linejoin="round" stroke-width="9" />
+<path d="M787 760V831H170V762" fill="none" stroke="#526b84" stroke-linejoin="round" stroke-width="2.6" marker-end="url(#head)" />
+<text x="980" y="248" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">起飞</text>
+<text x="1040" y="274" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">到达</text>
+<text x="1250" y="601" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">条款版本</text>
+<text x="1000" y="634" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">保单</text>
+<text x="1202" y="633" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">赔付</text>
+<text x="568" y="788" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">钱包</text>
+<text x="1270" y="825" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">产品归属</text>
+<text x="351" y="825" font-size="16" fill="#132d46" font-weight="400" text-anchor="start">准备金快照</text>
+<rect x="40" y="863" width="1620" height="175" rx="14" fill="#142f49"/>
+<text x="67" y="904" font-size="22" fill="white" font-weight="700" text-anchor="start">分析层    /    从库只读查询</text>
+<text x="1630" y="904" font-size="17" fill="#bbd0e0" font-weight="400" text-anchor="end">由明细加工或独立维护，未声明物理外键</text>
+<text x="67" y="948" font-size="20" fill="#84e0db" font-weight="600" text-anchor="start">航班聚合</text>
+<text x="67" y="981" font-size="19" fill="white" font-weight="400" text-anchor="start">analytics_rollup</text>
+<text x="67" y="1012" font-size="17" fill="#c4d7e5" font-weight="400" text-anchor="start">航司日、航线日与航线月</text>
+<text x="450" y="948" font-size="20" fill="#84e0db" font-weight="600" text-anchor="start">天气样本</text>
+<text x="450" y="981" font-size="19" fill="white" font-weight="400" text-anchor="start">analytics_weather</text>
+<text x="450" y="1012" font-size="17" fill="#c4d7e5" font-weight="400" text-anchor="start">按航班保留天气延误分钟</text>
+<text x="820" y="948" font-size="20" fill="#84e0db" font-weight="600" text-anchor="start">产品日结算</text>
+<text x="820" y="981" font-size="19" fill="white" font-weight="400" text-anchor="start">analytics_settlement_product_daily</text>
+<text x="820" y="1012" font-size="17" fill="#c4d7e5" font-weight="400" text-anchor="start">按入账日、产品、币种累计</text>
+<text x="1320" y="948" font-size="20" fill="#84e0db" font-weight="600" text-anchor="start">复制心跳</text>
+<text x="1320" y="981" font-size="19" fill="white" font-weight="400" text-anchor="start">analytics_watermark</text>
+<text x="1320" y="1012" font-size="17" fill="#c4d7e5" font-weight="400" text-anchor="start">读取最近一次心跳时间</text>
+</svg>
