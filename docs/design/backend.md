@@ -8,8 +8,8 @@
 
 1. 空库按 `sql/schema` 中的 `flight.sql → reserve.sql → policy.sql → claim.sql → finance.sql` 初始化。已有这五组表时跳过。用 MySQL 客户端执行，保留保单触发器。
 2. 选定测试库，运行 [backend.sql](../../sql/schema/backend.sql)。新增登录账号、会话、模拟班次 UTC 计划、理赔任务和对账快照。可先在隔离库测试[到期索引](../../sql/optimization/backend-expiry.sql)，保单量大时启用后台任务前检查执行计划。
-3. 在主库部署 [analytics.sql](../../sql/schema/analytics.sql)，复制到从库。分析账号只授予四个 `v_analytics_*` 视图的 SELECT。业务账号在主库按职责授权，资金流水表仅 SELECT、INSERT，主库心跳需要 UPDATE。运控、理赔和资金的强一致查询都走主库。
-4. 将根目录 [.env.example](../../.env.example) 复制成私有 `.env`。配置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。远端 JDBC 使用团队域名、`sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`。从库另配 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD`，校验相同。凭据只保存在本机。默认监听回环地址。
+3. 在主库部署 [analytics.sql](../../sql/schema/analytics.sql)，复制到从库。基础分析账号只授予四个 `v_analytics_*` 视图的 SELECT。业务账号在主库按职责授权，资金流水表仅 SELECT、INSERT，主库心跳需要 UPDATE。运控、理赔和资金的强一致查询都走主库。
+4. 将根目录 [.env.example](../../.env.example) 复制成私有 `.env`。配置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。远端 JDBC 使用团队域名、`sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`。从库另配 `ANALYTICS_DB_URL`、`ANALYTICS_DB_USERNAME`、`ANALYTICS_DB_PASSWORD`，校验相同。凭据只保存在本机。默认监听回环地址。启用两年汇总前按[汇总部署说明](analytics.md#两年汇总)完成数据核验与授权，再设置 `ANALYTICS_ROLLUP=true` 并重启。
 5. 部署分析 SQL 后，`BACKEND_HEARTBEAT=auto` 为默认配置。在配置了分析连接的实例上，每 15 秒刷新主库水位，并通过复制将时间戳传至从库。只负责心跳写入的实例可以显式设为 `true`；多实例部署的其他实例设为 `false`。水位超过 60 秒或从库不可用时拒绝统计，恢复后下次读取即可继续。经确认可在待处理队列上自动清算时开启 `BACKEND_COMPENSATE=true`，默认关闭，每 30 秒扫描未完成事件、已核准待打款案件和到期保单。心跳和补偿使用双线程调度；正常运控请求在提交后同步处理首批 100 张保单，余量由后台或手动重放完成。
 6. Windows 安装 JDK 21 及 Python 3 后双击根目录[启动后端](../../启动后端.cmd)。也可以在仓库根目录执行 `python scripts/backend/start.py --build`。已构建时可去掉 `--build`。进程检查为 `GET /api/health`，登录、钱包和统计查询分别验证认证、主库及从库。前端用 `API_PROXY_TARGET` 指向服务地址。
 
@@ -57,7 +57,7 @@ python scripts/backend/start.py --gateway
  "scheduledDepartureAt":"2030-08-01T14:00:00Z","scheduledArrivalAt":"2030-08-01T16:00:00Z"}
 ```
 
-旅客在 `GET /api/flights?dateFrom=2030-08-01&dateTo=2030-08-02&originAirportId=12&destinationAirportId=16&carrierId=1&dataSource=SIMULATED` 查班。还可组合 `flightNumber,status,delayStatus`。最多查 31 天。按航班日期与编号排序。深分页首请求传 `cursor=&pageSize=20`，后续带相同筛选条件和 `nextCursor`，不要同时带 page。游标由当前服务实例签名，重启后从首页开始。详情取 `GET /api/flights/{flightId}`。
+旅客在 `GET /api/flights?dateFrom=2030-08-01&dateTo=2030-08-02&originAirportId=12&destinationAirportId=16&carrierId=1&dataSource=SIMULATED` 查班。还可组合 `flightNumber,status,delayStatus`。最多查 731 天。按航班日期与编号排序。深分页首请求传 `cursor=&pageSize=20`，后续带相同筛选条件和 `nextCursor`，不要同时带 page。游标由当前服务实例签名，重启后从首页开始。详情取 `GET /api/flights/{flightId}`。
 
 旅客通过 `GET /api/insurance-products` 比较在售产品。向 `POST /api/policies` 发送 `{"flightId":"10009","productId":"1"}`，请求头加 `Idempotency-Key: 9bdf0ba8-1865-4323-9847-9e77abce312c`。首次请求用新 UUID，网络重试沿用相同 UUID。响应示意如下，完整响应另含签发条款和保障期。
 
@@ -107,9 +107,9 @@ python scripts/backend/start.py --gateway
 | delay-causes | get_delay_causes | 航司、起降机场可选 |
 | severe-weather-routes | get_severe_weather_routes | weatherThresholdMinutes 默认 120，严格大于 |
 | settlement-ratios | get_settlement_ratios | currency=CNY，按 DAY 或 MONTH 统计 |
-| 航班投影用工具调用 | search_flights | 最长 31 天，可筛选航司、机场、状态、航班号 |
+| 航班投影用工具调用 | search_flights | 最长 731 天，可筛选航司、机场、状态、航班号 |
 
-每项传 dateFrom、dateTo，分析最长 366 天。API 响应含 `items,dataSource,dataAsOf,metricVersion,rowCount,truncated,warnings`。工具端点为 `POST /api/analytics/agent/tools`，返回各调用的 `rows,columns,queryId` 及上述元数据。AI 侧完成问题理解和图表描述。自然语言入口按[分析设计](analytics.md)由 AI 侧接入。
+每项传 dateFrom、dateTo，分析最长 731 天。API 响应含 `items,dataSource,dataAsOf,metricVersion,rowCount,truncated,warnings`。工具端点为 `POST /api/analytics/agent/tools`，返回各调用的 `rows,columns,queryId` 及上述元数据。AI 侧完成问题理解和图表描述。自然语言入口按[分析设计](analytics.md)由 AI 侧接入。
 
 ```json
 {"calls":[{"tool":"get_route_delay_rates","parameters":{"dateFrom":"2025-01-01","dateTo":"2025-02-01","minSampleCount":1,"limit":5}}]}

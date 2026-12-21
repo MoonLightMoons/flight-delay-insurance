@@ -23,12 +23,31 @@ class ReportSqlTest {
             assertTrue(p.limit()<=100);
         }
     }
+    @Test void coverTwoYearsAndKeepAgentBounded() {
+        var daily=new ReportSql(args("dateFrom","2024-01-01","dateTo","2026-01-01","groupBy","DAY"));
+        assertEquals(731,daily.plan(ON_TIME,true,true).limit());
+        assertEquals(100,daily.plan(ON_TIME,true,false).limit());
+        var all=new ReportSql(args("dateFrom","2024-01-01","dateTo","2026-01-01"));
+        assertEquals(20,all.plan(SEARCH).limit());
+        for (String tool:List.of(ON_TIME,CAUSES,WEATHER,DELAY)) {
+            Plan p=all.plan(tool,true,true);
+            assertTrue(p.sql().contains("v_analytics_rollup"));
+            assertEquals(p.params().size(),p.sql().chars().filter(c->c=='?').count());
+        }
+        var mixed=new ReportSql(args("dateFrom","2024-01-03","dateTo","2024-03-07")).plan(DELAY,true,true);
+        assertEquals(List.of("2024-02-01","2024-03-01","2024-01-03","2024-02-01","2024-03-01","2024-03-07"),
+                mixed.params().stream().limit(6).map(Object::toString).toList());
+        var weather=new ReportSql(args("weatherThresholdMinutes","60")).plan(WEATHER,true,true);
+        assertTrue(weather.sql().contains("v_analytics_weather"));
+        assertEquals(weather.params().size(),weather.sql().chars().filter(c->c=='?').count());
+        assertThrows(BusinessException.class,()->new ReportSql(args("weatherThresholdMinutes","1500")).plan(WEATHER,true,true));
+    }
     @Test void rejectUnsafeOrUnboundedRequests() {
         for (var q:List.of(args("sql","SELECT 1"),args("limit","101"),args("groupBy","DAY;SELECT 1"),
                 args("carrierId","1'"),args("dateTo","2027-05-01"),args("dateTo","2024-12-01")))
             assertThrows(BusinessException.class,()->new ReportSql(q).plan(ON_TIME));
         assertThrows(BusinessException.class,()->new ReportSql(args()).plan("raw_query"));
-        assertThrows(BusinessException.class,()->new ReportSql(args("dateTo","2025-02-02")).plan(SEARCH));
+        assertThrows(BusinessException.class,()->new ReportSql(args("dateTo","2027-01-03")).plan(SEARCH));
         assertThrows(BusinessException.class,()->new ReportSql(args()).plan(RISK));
     }
 }

@@ -69,14 +69,24 @@ final class ReportSql {
         if (ON_TIME.equals(tool) && q.containsKey("flightNumber")) require(q.containsKey("carrierId"),"航班号需同时指定航司");
     }
     Plan plan(String tool) {
+        return plan(tool,false,false);
+    }
+    Plan plan(String tool, boolean useRollup, boolean interactive) {
+        args.clear();
         validate(tool);
         LocalDate start,end;
         try {
             start=LocalDate.parse(q.getOrDefault("dateFrom",""));
             end=LocalDate.parse(q.getOrDefault("dateTo",""));
         } catch (DateTimeParseException e) { throw bad("请提供合法的 dateFrom 和 dateTo"); }
-        window(start,end,SEARCH.equals(tool)?31:366);
-        limit=number("limit",WEATHER.equals(tool)?5:DELAY.equals(tool)?10:SEARCH.equals(tool)?20:100,1,100);
+        window(start,end,731);
+        boolean daily=interactive && "DAY".equals(q.get("groupBy")) && (ON_TIME.equals(tool) || CASH.equals(tool));
+        int maxRows=daily ? 731 : 100;
+        limit=number("limit",WEATHER.equals(tool)?5:DELAY.equals(tool)?10:SEARCH.equals(tool)?20:maxRows,1,maxRows);
+        if (useRollup && RollupSql.supports(tool,q)) {
+            return RollupSql.plan(tool,q,start,end,limit,number("minSampleCount",30,1,999999999),
+                    number("weatherThresholdMinutes",120,0,1440));
+        }
         args.add(start);args.add(end);
         if (CASH.equals(tool)) {
             require("CNY".equals(q.get("currency")),"仅支持 CNY");
@@ -97,7 +107,7 @@ final class ReportSql {
         if (SEARCH.equals(tool)) {
             args.add(limit+1);
             return new Plan("""
-                SELECT CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
+                SELECT STRAIGHT_JOIN CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
                 v.bts_carrier_code carrierCode,v.origin_code originCode,v.destination_code destinationCode,
                 v.status,v.arrival_delay_minutes arrivalDelayMinutes FROM v_analytics_flights v
                 """+where+" ORDER BY v.flight_date,v.flight_id LIMIT ?",args,limit);

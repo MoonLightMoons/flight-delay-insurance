@@ -10,7 +10,7 @@
 
 [三类角色接口与启动说明](docs/design/backend.md) · [端到端回归](scripts/backend/README.md) · [主从、事务及千万级查询实测](docs/sql-evidence/backend.md)
 
-业务配置为 `business`。正式接口从登录身份取旅客和钱包，提供航班运控、保险产品、保单、理赔、申诉、对账与只读分析。已有 15 张表的环境需按手册增量部署新增表及视图后运行。请勿向共享开发库导入隔离测试种子。准备好 JDK 21、Python 3 和数据库配置后，在根目录执行 `python scripts/backend/start.py --build`。原有 `policy-preview` 与 `policy-demo` 保持独立。
+业务配置为 `business`。团队库的两年精算报表使用 `ANALYTICS_ROLLUP=true`，首次部署见[两年汇总](docs/design/analytics.md#两年汇总)。正式接口从登录身份取旅客和钱包，提供航班运控、保险产品、保单、理赔、申诉、对账与只读分析。已有 15 张表的环境需按手册增量部署新增表及视图后运行。请勿向共享开发库导入隔离测试种子。准备好 JDK 21、Python 3 和数据库配置后，在根目录执行 `python scripts/backend/start.py --build`。原有 `policy-preview` 与 `policy-demo` 保持独立。
 
 ## 团队共享库基线（2026-12-17）
 

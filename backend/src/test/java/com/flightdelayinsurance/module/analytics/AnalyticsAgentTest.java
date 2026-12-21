@@ -51,7 +51,7 @@ class AnalyticsAgentTest {
     void planRejectsUnknownParametersAndLongWindows() {
         Map<String, String> parameters = new LinkedHashMap<>();
         parameters.put("dateFrom", "2024-01-01");
-        parameters.put("dateTo", "2025-12-01");
+        parameters.put("dateTo", "2026-01-02");
         parameters.put("limit", "10");
         assertThrows(BusinessException.class, () -> new ReportSql(parameters).plan(ReportSql.ON_TIME));
         parameters.put("dateTo", "2024-06-01");
