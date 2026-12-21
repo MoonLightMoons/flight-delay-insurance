@@ -7,7 +7,7 @@ import { demoMode } from '../../api/demo'
 import PageHeader from '../../components/PageHeader.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import Feedback from '../../components/Feedback.vue'
-const from=ref('2025-12-01'),to=ref('2026-01-01'),group=ref('CARRIER'),rates=ref<Rate[]>([]),routes=ref<Rate[]>([]),causes=ref<CauseReport>()
+const from=ref('2025-12-01'),to=ref('2025-12-08'),group=ref('CARRIER'),rates=ref<Rate[]>([]),routes=ref<Rate[]>([]),causes=ref<CauseReport>()
 const loading=ref(false),error=ref(''),question=ref(''),asking=ref(false),answer=ref<AgentReply>(),agentError=ref(''),agentNotice=ref('')
 const rateTruncated=ref(false)
 const localTest=import.meta.env.VITE_LOCAL_TEST==='true'
@@ -44,7 +44,10 @@ async function load(){
   weather.value=out[3].status==='fulfilled'?out[3].value.items:[];settlements.value=out[4].status==='fulfilled'?out[4].value.items:[]
   weatherError.value=out[3].status==='rejected'?(out[3].reason as Error).message:''
   cashError.value=out[4].status==='rejected'?(out[4].reason as Error).message:''
-  if(out.slice(0,3).some(r=>r.status==='rejected'))error.value='部分统计接口不可用，请检查后端及历史数据源配置。'
+  const failed=out.slice(0,3).find(result=>result.status==='rejected')
+  if(failed?.status==='rejected'){
+    error.value=failed.reason instanceof ApiError ? failed.reason.message : '部分统计接口不可用，请检查网络连接。'
+  }
   loading.value=false
 }
 function matchTool(q:string){
