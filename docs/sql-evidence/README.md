@@ -7,6 +7,8 @@
 
 ## 按验证目标查阅
 
+- [结算、理赔更正、跨快照对账与分析监控](reporting-reconciliation.md)（含主从慢日志及 2、5 并发读验证）
+
 | 验证目标 | 记录与范围 | 复现入口 |
 | --- | --- | --- |
 | 理赔、保单、产品结算、航班号 | [四项优化前后实测](four-query-optimizations.md) | [执行计划与对账 SQL](../../sql/optimization/four-query-plans.sql) |

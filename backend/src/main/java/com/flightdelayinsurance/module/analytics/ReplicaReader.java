@@ -19,7 +19,7 @@ import org.slf4j.*;
 @Profile("business")
 public class ReplicaReader {
     private final HikariDataSource pool;
-    private final Semaphore consumers=new Semaphore(2);
+    private final Semaphore consumers=new Semaphore(2,true);
     private static final Logger log=LoggerFactory.getLogger(ReplicaReader.class);
     public record Data(Instant asOf,List<Map<String,Object>> rows) {}
 
@@ -37,13 +37,62 @@ public class ReplicaReader {
         pool=new HikariDataSource(cfg);
     }
     public boolean configured() { return pool!=null; }
+    Map<String,Object> status(boolean rollup) {
+        if(pool==null) return Map.of("online",false);
+        var result=new LinkedHashMap<String,Object>();
+        result.put("online",false);
+        result.put("waiting",consumers.getQueueLength());
+        try(var c=pool.getConnection();var s=c.createStatement()) {
+            s.setQueryTimeout(2);
+            try(var r=s.executeQuery("""
+                    SELECT @@global.read_only,@@global.slow_query_log,@@global.long_query_time,
+                           TIMESTAMPDIFF(SECOND,as_of,UTC_TIMESTAMP(3))
+                    FROM v_analytics_watermark
+                    """)) {
+                if(r.next()) {
+                    result.put("online",true);
+                    result.put("readOnly",r.getBoolean(1));
+                    result.put("slowLog",r.getBoolean(2));
+                    result.put("slowSeconds",r.getDouble(3));
+                    result.put("age",r.getLong(4));
+                }
+            }
+            if(rollup) try(var r=s.executeQuery("""
+                    SELECT (SELECT SUM(total) FROM v_analytics_rollup WHERE grain='C'),
+                           (SELECT MAX(flight_date) FROM v_analytics_rollup WHERE grain='C'),
+                           COUNT(*),MAX(settled_on) FROM v_analytics_settlement_product_daily
+                    """)) {
+                if(r.next()) {
+                    result.put("flights",r.getLong(1));
+                    result.put("lastFlight",r.getString(2));
+                    result.put("dailyRows",r.getLong(3));
+                    result.put("lastSettlement",r.getString(4));
+                }
+            }
+        } catch(SQLException ex) {
+            log.warn("从库监测不可用，SQLState={}",ex.getSQLState());
+        }
+        var stats=pool.getHikariPoolMXBean();
+        if(stats!=null) {
+            result.put("active",stats.getActiveConnections());
+            result.put("idle",stats.getIdleConnections());
+        }
+        return result;
+    }
+
     @PreDestroy public void shutdown() { if (pool!=null) pool.close(); }
     private BusinessException unavailable() {
         return new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,"分析从库未就绪或复制水位滞后，请稍后重试");
     }
     public Data execute(ReportSql.Plan plan) {
         if (pool==null) throw unavailable();
-        if (!consumers.tryAcquire()) throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS,"分析查询正在排队");
+        try {
+            if (!consumers.tryAcquire(2,java.util.concurrent.TimeUnit.SECONDS))
+                throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS,"分析队列等待超过 2 秒，请稍后重试");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        }
         try (Connection connection=pool.getConnection()) {
             Instant watermark;
             try (var check=connection.createStatement()) {

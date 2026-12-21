@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { get, write, number, label, percent, dateOffset, type Rate, type CauseReport, type AgentReply } from '../../api/business'
 import { ApiError } from '../../api/http'
-import { isBusiness } from '../../api/session'
+import DatabaseMonitor from './DatabaseMonitor.vue'
+import { isAdmin, isBusiness } from '../../api/session'
 import { demoMode } from '../../api/demo'
 import PageHeader from '../../components/PageHeader.vue'
 import AppIcon from '../../components/AppIcon.vue'
@@ -44,28 +45,44 @@ function fullHistory(){
   cashFrom.value=from.value
   cashTo.value=to.value
   group.value='MONTH'
-  load()
+  load(true)
 }
-async function load(){
+async function load(includeCash=false){
   if(from.value>=to.value||Date.parse(to.value)-Date.parse(from.value)>731*86400000){error.value='请选择最多 731 天的有效历史区间';return}
   loading.value=true;error.value=''
   const args={dateFrom:from.value,dateTo:to.value}
   // 每次最多并发两项，保持与后端从库双连接的限流一致。
   const first=await Promise.allSettled([get<{items:Rate[];truncated?:boolean}>('/analytics/on-time-rates',{...args,groupBy:group.value}),get<{items:Rate[]}>('/analytics/route-delay-rates',{...args,limit:10,minSampleCount:minSample.value})] as const)
-  const second=await Promise.allSettled([get<CauseReport>('/analytics/delay-causes',args),get<{items:Weather[]}>('/analytics/severe-weather-routes',{...args,weatherThresholdMinutes:weatherThreshold.value,limit:10,minSampleCount:minSample.value})] as const)
-  const cashValid=cashFrom.value<cashTo.value&&Date.parse(cashTo.value)-Date.parse(cashFrom.value)<=731*86400000
-  const third=await Promise.allSettled([cashValid?get<{items:Settlement[]}>('/analytics/settlement-ratios',{dateFrom:cashFrom.value,dateTo:cashTo.value,currency:'CNY',groupBy:cashGroup.value}):Promise.reject(new Error('结算日期范围最多 731 天。'))] as const)
-  const out=[...first,...second,...third] as const
-  rates.value=out[0].status==='fulfilled'?out[0].value.items:[];routes.value=out[1].status==='fulfilled'?out[1].value.items:[];causes.value=out[2].status==='fulfilled'?out[2].value:undefined
-  rateTruncated.value=out[0].status==='fulfilled'&&!!out[0].value.truncated
-  weather.value=out[3].status==='fulfilled'?out[3].value.items:[];settlements.value=out[4].status==='fulfilled'?out[4].value.items:[]
-  weatherError.value=out[3].status==='rejected'?(out[3].reason as Error).message:''
-  cashError.value=out[4].status==='rejected'?(out[4].reason as Error).message:''
-  const failed=out.slice(0,3).find(result=>result.status==='rejected')
-  if(failed?.status==='rejected'){
-    error.value=failed.reason instanceof ApiError ? failed.reason.message : '部分统计接口不可用，请检查网络连接。'
-  }
+  const second=await Promise.allSettled([get<CauseReport>('/analytics/delay-causes',args),loadWeather()] as const)
+  rates.value=first[0].status==='fulfilled'?first[0].value.items:[]
+  routes.value=first[1].status==='fulfilled'?first[1].value.items:[]
+  causes.value=second[0].status==='fulfilled'?second[0].value:undefined
+  rateTruncated.value=first[0].status==='fulfilled'&&!!first[0].value.truncated
+  const failed=[...first,second[0]].find(result=>result.status==='rejected')
+  if(failed?.status==='rejected')error.value=failed.reason instanceof ApiError?failed.reason.message:'部分统计接口不可用，请检查网络连接。'
+  if(includeCash)await loadCash()
   loading.value=false
+}
+const weatherBusy=ref(false),cashBusy=ref(false)
+let weatherVersion=0,cashVersion=0
+async function loadWeather(){
+  const version=++weatherVersion
+  weatherBusy.value=true;weatherError.value=''
+  try{
+    const result=await get<{items:Weather[]}>('/analytics/severe-weather-routes',{dateFrom:from.value,dateTo:to.value,weatherThresholdMinutes:weatherThreshold.value,limit:10,minSampleCount:minSample.value})
+    if(version===weatherVersion)weather.value=result.items
+  }catch(e){if(version===weatherVersion){weather.value=[];weatherError.value=(e as Error).message}}
+  finally{if(version===weatherVersion)weatherBusy.value=false}
+}
+async function loadCash(){
+  const version=++cashVersion
+  cashBusy.value=true;cashError.value=''
+  try{
+    if(cashFrom.value>=cashTo.value||Date.parse(cashTo.value)-Date.parse(cashFrom.value)>731*86400000)throw new Error('请选择最多 731 天的结算区间')
+    const result=await get<{items:Settlement[]}>('/analytics/settlement-ratios',{dateFrom:cashFrom.value,dateTo:cashTo.value,currency:'CNY',groupBy:cashGroup.value})
+    if(version===cashVersion)settlements.value=result.items
+  }catch(e){if(version===cashVersion){settlements.value=[];cashError.value=(e as Error).message}}
+  finally{if(version===cashVersion)cashBusy.value=false}
 }
 function matchTool(q:string){
   if(/严重天气|天气.*航线/.test(q))return 'get_severe_weather_routes'
@@ -105,12 +122,13 @@ async function ask(){if(!question.value.trim()||asking.value)return;asking.value
   toolResult.value=results[0]
   if(!toolResult.value)throw new Error('统计接口未返回结果')
 }catch(e){agentError.value=(e as Error).message}finally{asking.value=false}}
-onMounted(load)
+onMounted(()=>load(true))
 </script>
 <template>
   <PageHeader title="精算分析" description="历史准点率、航线延误风险、归因统计及自然语言分析。" icon="analytics" tone="purple"/>
   <div class="stack">
-    <section class="panel"><header class="panel-heading"><div><h2>历史运力与延误统计</h2><p>{{ demoMode||localTest?'本机使用人工历史样本，延误口径为到达晚点 ≥ 15 分钟':'使用 BTS 历史航班，延误统计口径为到达晚点 ≥ 15 分钟' }}</p></div><AppIcon name="analytics" :size="24"/></header><form class="filters" @submit.prevent="load"><label>开始日期<input type="date" v-model="from" required/></label><label>截止日期（不含）<input type="date" v-model="to" required/></label><label>统计维度<select v-model="group"><option value="CARRIER">按航司</option><option value="MONTH">按月</option><option value="DAY">按日</option></select></label><label>排名最少样本<input type="number" min="1" max="999999999" v-model.number="minSample" required/></label><div class="button-row"><button type="button" class="button" :disabled="loading" @click="fullHistory">完整两年</button><button class="button primary-button" :disabled="loading"><AppIcon name="search" :size="17"/>生成统计</button></div></form></section>
+    <DatabaseMonitor v-if="isAdmin && isBusiness && !demoMode && !localTest"/>
+    <section class="panel"><header class="panel-heading"><div><h2>历史运力与延误统计</h2><p>{{ demoMode||localTest?'本机使用人工历史样本，延误口径为到达晚点 ≥ 15 分钟':'使用 BTS 历史航班，延误统计口径为到达晚点 ≥ 15 分钟' }}</p></div><AppIcon name="analytics" :size="24"/></header><form class="filters" @submit.prevent="load()"><label>开始日期<input type="date" v-model="from" required/></label><label>截止日期（不含）<input type="date" v-model="to" required/></label><label>统计维度<select v-model="group"><option value="CARRIER">按航司</option><option value="MONTH">按月</option><option value="DAY">按日</option></select></label><label>排名最少样本<input type="number" min="1" max="999999999" v-model.number="minSample" required/></label><div class="button-row"><button type="button" class="button" :disabled="loading" @click="fullHistory">完整两年</button><button class="button primary-button" :disabled="loading"><AppIcon name="search" :size="17"/>生成统计</button></div></form></section>
     <p v-if="rateTruncated" class="callout tone-yellow">分组结果已达到返回上限，下方仅统计已返回的分组。可缩短区间或调整统计维度。</p>
     <div class="small-grid"><div class="data-metric tone-blue"><small>{{ rateTruncated?'已返回分组航班量':'航班总量' }}</small><strong>{{ rates.length?number(summary.total):'—' }}</strong><small>含取消与改降</small></div><div class="data-metric tone-green"><small>{{ rateTruncated?'已返回分组准点率':'准点率' }}</small><strong>{{ percent(summary.onTime) }}</strong><small>有效样本 {{ number(summary.valid) }}</small></div><div class="data-metric tone-pink"><small>{{ rateTruncated?'已返回分组延误率':'延误率' }}</small><strong>{{ percent(summary.delay) }}</strong><small>延误航班 {{ number(summary.d) }}</small></div></div>
     <Feedback :loading="loading" :error="error"/>
@@ -120,8 +138,8 @@ onMounted(load)
       <section class="panel"><header class="panel-heading"><div><h2>延误归因</h2><p>完整归因覆盖率 {{ percent(causes?.causeCoverageRate) }}</p></div><AppIcon name="spark" :size="24"/></header><Feedback :empty="!causeItems.length" :loading="loading"/><div class="bar-list"><div class="bar-line" v-for="(c,i) in causeItems" :key="c.causeType"><span>{{ label(c.causeType) }}</span><div class="bar-track"><span :class="['tone-pink','tone-blue','tone-yellow','tone-green','tone-purple'][i%5]" :style="{width:(c.causeShare||0)*100+'%'}"></span></div><strong>{{ percent(c.causeShare) }}</strong></div></div><p class="muted" style="margin-top:16px">归因分钟按五类均有值的延误航班统计。</p></section>
     </div>
     <section class="panel"><header class="panel-heading"><div><h2>航线延误率排名</h2><p>按延误率排序 · 同向航线独立统计。</p></div></header><Feedback :loading="loading" :empty="!routes.length"/><div v-if="routes.length" class="table-wrap"><table><thead><tr><th>航线</th><th>总航班</th><th>有效样本</th><th>延误率</th><th>平均到达延误</th><th>样本情况</th></tr></thead><tbody><tr v-for="(r,i) in routes" :key="r.route||i"><td class="mono">{{ r.route||r.groupKey||(r.originCode+' → '+r.destinationCode) }}</td><td>{{ number(r.totalFlights) }}</td><td>{{ number(r.eligibleFlights) }}</td><td><span class="status-badge tone-pink">{{ percent(r.delayRate) }}</span></td><td>{{ r.averageArrivalDelayMinutes?.toFixed(1)??'—' }} 分钟</td><td>{{ r.lowSample?'低样本':'正常' }}</td></tr></tbody></table></div></section>
-    <div class="split-grid"><section class="panel"><header class="panel-heading"><div><h2>严重天气航线</h2><p>天气延误严格超过设定分钟数。</p></div></header><form class="button-row" @submit.prevent="load"><label class="field">天气阈值（分钟）<input type="number" min="0" max="1440" v-model.number="weatherThreshold" required/></label><button class="button small-button">更新</button></form><Feedback :loading="loading" :error="weatherError" :empty="!weather.length"/><div v-if="weather.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>航线</th><th>天气有效数</th><th>严重天气占比</th></tr></thead><tbody><tr v-for="r in weather" :key="r.route"><td>{{ r.route }}</td><td>{{ r.weatherKnownFlights }}</td><td>{{ percent(r.severeWeatherDelayRate) }}</td></tr></tbody></table></div></section>
-    <section class="panel"><header class="panel-heading"><div><h2>结算赔付比</h2><p>当期现金赔款金额 ÷ 保费金额</p></div></header><form class="form-grid" @submit.prevent="load"><label v-if="isBusiness">统计维度<select v-model="cashGroup"><option value="MONTH">按月</option><option value="DAY">按日</option><option value="PRODUCT">按产品</option></select></label><label>结算开始日期<input type="date" v-model="cashFrom" required/></label><label>结算截止日期（不含）<input type="date" v-model="cashTo" required/></label><button class="button small-button" :disabled="loading">更新结算统计</button></form><Feedback :loading="loading" :error="cashError" :empty="!settlements.length"/><div v-if="settlements.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>{{ settlements[0]?.productCode?'产品':'期间' }}</th><th>保费</th><th>赔款</th><th>赔付比</th></tr></thead><tbody><tr v-for="(r,i) in settlements" :key="i"><td>{{ r.productCode||r.groupKey||r.period||'—' }}</td><td>¥{{ r.premiumAmount }}</td><td>¥{{ r.payoutAmount }}</td><td>{{ percent(r.cashPayoutRatio) }}</td></tr></tbody></table></div></section></div>
+    <div class="split-grid"><section class="panel"><header class="panel-heading"><div><h2>严重天气航线</h2><p>天气延误严格超过设定分钟数。</p></div></header><form class="button-row" @submit.prevent="loadWeather"><label class="field">天气阈值（分钟）<input type="number" min="0" max="1440" v-model.number="weatherThreshold" required/></label><button class="button small-button" :disabled="weatherBusy">更新</button></form><Feedback :loading="weatherBusy" :error="weatherError" :empty="!weather.length"/><div v-if="weather.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>航线</th><th>天气有效数</th><th>严重天气占比</th></tr></thead><tbody><tr v-for="r in weather" :key="r.route"><td>{{ r.route }}</td><td>{{ r.weatherKnownFlights }}</td><td>{{ percent(r.severeWeatherDelayRate) }}</td></tr></tbody></table></div></section>
+    <section class="panel"><header class="panel-heading"><div><h2>结算赔付比</h2><p>当期现金赔款金额 ÷ 保费金额</p></div></header><form class="form-grid" @submit.prevent="loadCash"><label v-if="isBusiness">统计维度<select v-model="cashGroup"><option value="MONTH">按月</option><option value="DAY">按日</option><option value="PRODUCT">按产品</option></select></label><label>结算开始日期<input type="date" v-model="cashFrom" required/></label><label>结算截止日期（不含）<input type="date" v-model="cashTo" required/></label><button class="button small-button" :disabled="cashBusy">更新结算统计</button></form><Feedback :loading="cashBusy" :error="cashError" :empty="!settlements.length"/><div v-if="settlements.length" class="table-wrap" style="margin-top:12px"><table><thead><tr><th>{{ settlements[0]?.productCode?'产品':'期间' }}</th><th>保费</th><th>赔款</th><th>赔付比</th></tr></thead><tbody><tr v-for="(r,i) in settlements" :key="i"><td>{{ r.productCode||r.groupKey||r.period||'—' }}</td><td>¥{{ r.premiumAmount }}</td><td>¥{{ r.payoutAmount }}</td><td>{{ percent(r.cashPayoutRatio) }}</td></tr></tbody></table></div></section></div>
     <section class="panel"><header class="panel-heading"><div><h2>精算问答助手</h2><p>{{ isBusiness?'选定工具时直接查询受控统计接口（沿用页面日期与筛选条件）；自动模式由模型选择工具，参数、SQL 与指标均由服务端确定，模型输出仅作分析参考。':'使用自然语言查询模拟统计数据。' }}</p></div><div class="heading-icon tone-purple"><AppIcon name="spark" :size="23"/></div></header>
       <div class="button-row" style="margin-bottom:14px"><button v-for="q in prompts" :key="q" class="button small-button" @click="question=q">{{ q }}</button></div><form class="form-grid" @submit.prevent="ask"><label v-if="isBusiness" class="full-width">统计工具<select v-model="toolChoice"><option v-for="tool in toolOptions" :key="tool.value" :value="tool.value">{{ tool.label }}</option></select></label><label class="full-width">输入统计问题<textarea v-model="question" placeholder="例如：统计各航司准点率" maxlength="1000" required/></label><button class="button primary-button" :disabled="asking||!question.trim()"><AppIcon name="spark" :size="18"/> {{ asking?'正在分析…':'提交分析' }}</button></form><Feedback :loading="asking" :error="agentError"/>
       <p v-if="agentNotice" class="callout tone-yellow" style="margin-bottom:10px">{{ agentNotice }}</p>

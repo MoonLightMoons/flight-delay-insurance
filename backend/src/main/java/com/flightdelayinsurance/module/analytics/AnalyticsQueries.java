@@ -34,6 +34,23 @@ public class AnalyticsQueries {
     private static final Logger audit = LoggerFactory.getLogger("analytics.audit");
 
     private final ReplicaReader reader;
+    private final ReportCache cache=new ReportCache();
+    private final ReportMetrics metrics=new ReportMetrics();
+
+    Map<String,Object> monitoring() {
+        return Map.of("replica",reader.status(useRollup),"reports",metrics.snapshot(),"cacheHits",cache.hits(),"rollup",useRollup);
+    }
+    private ReplicaReader.Data read(String tool,ReportSql.Plan plan) {
+        long started=System.nanoTime();
+        boolean failed=true;
+        try {
+            var data=reader.execute(plan);
+            failed=false;
+            return data;
+        } finally {
+            metrics.record(tool,(System.nanoTime()-started)/1_000_000,failed);
+        }
+    }
     @org.springframework.beans.factory.annotation.Value("${analytics.rollup:false}")
     private boolean useRollup;
 
@@ -62,10 +79,12 @@ public class AnalyticsQueries {
         ReportSql.Plan plan = new ReportSql(q).plan(tool,useRollup,interactive);
         String queryId = UUID.randomUUID().toString();
         long start = System.nanoTime();
-        var raw = reader.execute(plan);
+        boolean cached=useRollup && RollupSql.supports(tool,q);
+        var raw = cached ? cache.get(plan,()->read(tool,plan)) : read(tool,plan);
         var result = new LinkedHashMap<String, Object>();
         var warnings = new LinkedHashSet<String>();
-        List<Map<String, Object>> rows = raw.rows();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var row:raw.rows()) rows.add(new LinkedHashMap<>(row));
         if (ReportSql.CAUSES.equals(tool) && !rows.isEmpty()) {
             rows = causes(rows.getFirst(), result);
             if (((Number) result.get("causeKnownFlights")).longValue() < 30) warnings.add("完整归因样本少于 30 班");

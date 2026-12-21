@@ -399,7 +399,7 @@ $jdbc = "$env:USERPROFILE/.m2/repository/com/mysql/mysql-connector-j/9.7.0/mysql
 java -cp $jdbc scripts/backend/RefreshRollup.java
 ~~~
 
-[刷新程序](../../scripts/backend/RefreshRollup.java) 读取[汇总定义](../../sql/schema/analytics-rollup.sql)和[天气样本定义](../../sql/schema/analytics-weather.sql)。命名锁串行执行。每月在独立事务内重建三种粒度，核对班数后提交。中断后原命令跳过已完成的月份。BTS 源数据修正后，命令末尾追加月份如 `2025-12`，重算该月并重建天气样本。更换数据集时同时调整快照日期、总量检查及页面快捷日期。汇总范围内默认使用已验证的 BTS 静态快照，资金统计继续读取实时流水视图。
+[刷新程序](../../scripts/backend/RefreshRollup.java) 读取[汇总定义](../../sql/schema/analytics-rollup.sql)和[天气样本定义](../../sql/schema/analytics-weather.sql)。命名锁串行执行。每月在独立事务内重建三种粒度，核对班数后提交。中断后原命令跳过已完成的月份。BTS 源数据修正后，命令末尾追加月份如 `2025-12`，重算该月并重建天气样本。更换数据集时同时调整快照日期、总量检查及页面快捷日期。汇总范围内默认使用已验证的 BTS 静态快照，资金统计使用实时维护的日汇总，关闭汇总时回退流水视图。
 
 等从库复制追平后，再按部署环境向视图定义者授予两张底表的 SELECT，向分析账号授予以下四个视图的 SELECT。保持原有四个视图授权。校验分析账号可读、从库只读、心跳在 60 秒内后，在本机 .env 启用 `ANALYTICS_ROLLUP=true` 并重启后端。默认关闭以兼容仅部署基础视图的环境。
 
@@ -433,7 +433,7 @@ FROM v_analytics_rollup GROUP BY grain;
 
 在已有资金、投保和分析表的主库执行一次[产品结算视图脚本](../../sql/schema/analytics-settlement-product.sql)。复制后由运维核对视图定义者对资金流水和关联列的读取权限。定义者需要 insurance_policy 的 policy_id、product_id 和 insurance_product 的 product_id、product_code。仅给分析账号授予新视图的 SELECT。原日汇总视图保持不变。
 
-启用 ANALYTICS_ROLLUP 的环境还需部署[产品日汇总表和增量触发器](../../sql/schema/analytics-settlement-product-daily.sql)，完成[回填、授权和逐日核对](../sql-evidence/four-query-optimizations.md)后再切换应用。按产品查询使用日汇总，原视图保留用于对账。
+启用 ANALYTICS_ROLLUP 的环境还需部署[产品日汇总表和增量触发器](../../sql/schema/analytics-settlement-product-daily.sql)，完成[回填、授权和逐日核对](../sql-evidence/four-query-optimizations.md)后再切换应用。按日、月、产品查询均使用产品日汇总，原视图保留用于对账。
 
 ### 复现步骤
 
@@ -443,3 +443,9 @@ FROM v_analytics_rollup GROUP BY grain;
 4. 管理员在精算分析中依次提交脚本里的饼图、折线图和跨年问题，核对可见图形及两张分年表。自动脚本核对接口图表数据，不判断浏览器像素。
 
 2026-12-21 联调采用远端 MySQL 和本机业务服务。2025 年 12 月 BASIC、STD、PLUS 模拟保费分别为 67200、133560、234920 元，赔款分别为 24100、66600、224700 元，合计与原月报一致。2024 与 2025 航司准点率分别返回 15 和 14 行。历史回放数据可能因后续导入变化，回归按当次月报对账。
+
+## 分析读取和管理员监控
+
+管理员进入精算分析，点击“查看监控”调用 GET /api/analytics/monitor。primary 与 replica 返回连接状态、只读标志、慢日志开关与秒阈值。replica.age 为心跳距今秒数，不能直接等同于复制延迟。汇总启用时附带覆盖行数和最新日期。reports 为最近 200 次实际分析读取的耗时统计，cacheHits 和 reconciliation 统计本次进程启动以来的缓存命中及对账请求。checked 包含 mismatched，另计 missing。重复查看同一账户会重复计数。仅返回聚合指标。
+
+从库分析并行度为 2，公平排队最多 2 秒，超时返回 429。仅开启汇总且命中 BTS 聚合模板时，按 SQL、绑定值及上限合并并发读取。进程内缓存最多 64 项、20 秒，命中时要求原水位距今不足 60 秒。命中不会重新探测从库。资金和明细逐次读取。天气与结算可单独更新。实测见[分析与对账记录](../sql-evidence/reporting-reconciliation.md)。
