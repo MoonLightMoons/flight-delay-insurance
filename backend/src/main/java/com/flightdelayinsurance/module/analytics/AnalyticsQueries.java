@@ -23,6 +23,7 @@ public class AnalyticsQueries {
             "delay-causes", ReportSql.CAUSES, "severe-weather-routes", ReportSql.WEATHER,
             "settlement-ratios", ReportSql.CASH);
     private static final Map<String, String> LABELS = Map.ofEntries(
+            Map.entry("productCode", "产品代码"), Map.entry("weatherMinutes", "天气延误总分钟数"),
             Map.entry("route", "航线"), Map.entry("totalFlights", "航班总数"),
             Map.entry("eligibleFlights", "有效样本"), Map.entry("delayRate", "到达延误率"),
             Map.entry("onTimeRate", "准点率"), Map.entry("cancellationRate", "取消率"),

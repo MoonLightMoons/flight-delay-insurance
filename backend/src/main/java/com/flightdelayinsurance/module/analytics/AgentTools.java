@@ -14,7 +14,7 @@ import static com.flightdelayinsurance.common.Inputs.bad;
 /** 只读统计工具的 JSON Schema 与参数收敛；模型只能在这份白名单内选择，SQL 模板始终由后端确定。 */
 final class AgentTools {
     static final ObjectMapper JSON = new ObjectMapper();
-    private static final String RANGE = "数据覆盖 2024-01-01 至 2025-12-31（UTC 航班日期），区间不含 dateTo。";
+    private static final String RANGE = "数据覆盖 [2024-01-01,2026-01-01)，dateTo 不含当天。默认最近30天传 2025-12-02 和 2026-01-01。";
 
     record Tool(String name, String description, ObjectNode parameters) {
         ObjectNode wire() {
@@ -68,22 +68,42 @@ final class AgentTools {
                             .text("carrierId", "航司编号，纯数字")
                             .integer("limit", "固定返回五类，取值 1 至 5", 1, 5)
                             .required("dateFrom", "dateTo").done()),
-            new Tool(ReportSql.WEATHER, "统计严重天气航线的占比，天气延误必须严格超过阈值；天气未知班次单独计数。" + RANGE,
+            new Tool(ReportSql.WEATHER, "按天气延误累计分钟数或严重天气占比排名；仅占比模式下天气延误必须严格超过阈值；天气未知班次单独计数。" + RANGE,
                     new Schema()
                             .text("dateFrom", "开始日期，含当天，YYYY-MM-DD")
                             .text("dateTo", "截止日期，不含，YYYY-MM-DD")
+                            .choice("rankBy", "总时长排名用 MINUTES，严重天气占比用 RATE", "MINUTES", "RATE")
                             .integer("weatherThresholdMinutes", "严重天气阈值（分钟），默认 120", 0, 1440)
                             .integer("minSampleCount", "天气有效样本下限，默认 30", 1, 999999999)
                             .integer("limit", "航线数量上限，默认 5", 1, 100)
                             .required("dateFrom", "dateTo").done()),
-            new Tool(ReportSql.CASH, "按日或按月统计模拟承保与理赔的现金赔付比（赔款÷保费），资金数据为 SIMULATED，不是 BTS 实测。" + RANGE,
+            new Tool(ReportSql.CASH, "按产品、按日或按月统计模拟承保与理赔的现金赔付比（赔款÷保费），资金数据为 SIMULATED，不是 BTS 实测。" + RANGE,
                     new Schema()
                             .text("dateFrom", "结算开始日期，含当天，YYYY-MM-DD")
                             .text("dateTo", "结算截止日期，不含，YYYY-MM-DD")
                             .choice("currency", "币种，必填且仅支持 CNY", "CNY")
-                            .choice("groupBy", "分组维度，默认 MONTH", "MONTH", "DAY")
+                            .choice("groupBy", "按产品用 PRODUCT，默认 MONTH", "MONTH", "DAY", "PRODUCT")
                             .integer("limit", "分组数量上限，默认 100", 1, 100)
                             .required("dateFrom", "dateTo", "currency").done()));
+
+    static final java.time.LocalDate END_EXCLUSIVE = java.time.LocalDate.of(2026, 1, 1);
+
+    // 用户给了日期时保留模型拆分的多个区间。默认窗口以快照末日为锚点。
+    static void applyIntent(String question, String tool, Map<String,String> parameters) {
+        String text = question.replaceAll("\\s+", "");
+        boolean dated = text.matches(".*(?:[0-9]{4}|[年月周季]|每日|每天|昨天|今天|前天|历史|全部|全量|[0-9]+[日号]|[0-9一二三四五六七八九十两]+天).*");
+        if (!dated || text.matches(".*(?:最近|近|过去)(?:30|三十)天.*") && !text.matches(".*[0-9]{4}.*")) {
+            parameters.put("dateFrom", END_EXCLUSIVE.minusDays(30).toString());
+            parameters.put("dateTo", END_EXCLUSIVE.toString());
+        }
+        if (ReportSql.CASH.equals(tool) && text.matches(".*(?:按|每|各|不同|分).*产品.*"))
+            parameters.put("groupBy", "PRODUCT");
+        if (ReportSql.WEATHER.equals(tool) && text.matches(".*(?:总时长|累计时长|总分钟|分钟数|时长最多|时长最长).*")
+                && !text.matches(".*(?:占比|比例|超过|大于).*")) {
+            parameters.put("rankBy", "MINUTES");
+            parameters.remove("weatherThresholdMinutes");
+        }
+    }
 
     private AgentTools() {
     }

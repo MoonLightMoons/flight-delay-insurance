@@ -14,7 +14,7 @@ import java.util.Map;
  */
 final class AgentFacts {
     /** 比例、计数、分钟与金额都按固定单位输出，避免前端或模型各自换算。 */
-    private static final List<String> CATEGORY_KEYS = List.of("carrierCode", "route", "period", "groupKey",
+    private static final List<String> CATEGORY_KEYS = List.of("carrierCode", "route", "productCode", "period", "groupKey",
             "causeType", "flightNumber", "date", "airline");
     private static final List<String> COUNT_KEYS = List.of("eligibleFlights", "totalFlights", "delayedFlights");
 
