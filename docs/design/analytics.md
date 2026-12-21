@@ -433,6 +433,8 @@ FROM v_analytics_rollup GROUP BY grain;
 
 在已有资金、投保和分析表的主库执行一次[产品结算视图脚本](../../sql/schema/analytics-settlement-product.sql)。复制后由运维核对视图定义者对资金流水和关联列的读取权限。定义者需要 insurance_policy 的 policy_id、product_id 和 insurance_product 的 product_id、product_code。仅给分析账号授予新视图的 SELECT。原日汇总视图保持不变。
 
+启用 ANALYTICS_ROLLUP 的环境还需部署[产品日汇总表和增量触发器](../../sql/schema/analytics-settlement-product-daily.sql)，完成[回填、授权和逐日核对](../sql-evidence/four-query-optimizations.md)后再切换应用。按产品查询使用日汇总，原视图保留用于对账。
+
 ### 复现步骤
 
 1. 运行 business 后端，启用团队分析从库、预聚合、条款库和真实模型。生产数据导入和运维操作不在回归脚本内。

@@ -5,6 +5,8 @@
 
 本目录统一存放项目的 MySQL 脚本，所有表结构与约束均以各模块共同确认的 ER 设计为准。
 
+已有库按[四项优化部署说明](../docs/sql-evidence/four-query-optimizations.md)检查索引、产品日汇总及触发器。新库无需重复执行 [list-indexes.sql](schema/list-indexes.sql)。
+
 ## 建议目录结构
 
 ```text
