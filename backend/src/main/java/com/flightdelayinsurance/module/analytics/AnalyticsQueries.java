@@ -33,6 +33,8 @@ public class AnalyticsQueries {
     private static final Logger audit = LoggerFactory.getLogger("analytics.audit");
 
     private final ReplicaReader reader;
+    @org.springframework.beans.factory.annotation.Value("${analytics.rollup:false}")
+    private boolean useRollup;
 
     public AnalyticsQueries(ReplicaReader reader) {
         this.reader = reader;
@@ -48,11 +50,15 @@ public class AnalyticsQueries {
     }
 
     ReportSql.Plan plan(String tool, Map<String, String> parameters) {
-        return new ReportSql(parameters).plan(tool);
+        return new ReportSql(parameters).plan(tool,useRollup,false);
     }
 
     Map<String, Object> execute(String tool, Map<String, String> q) {
-        ReportSql.Plan plan = plan(tool, q);
+        return execute(tool,q,false);
+    }
+
+    Map<String,Object> execute(String tool, Map<String,String> q, boolean interactive) {
+        ReportSql.Plan plan = new ReportSql(q).plan(tool,useRollup,interactive);
         String queryId = UUID.randomUUID().toString();
         long start = System.nanoTime();
         var raw = reader.execute(plan);

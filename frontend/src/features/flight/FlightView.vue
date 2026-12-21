@@ -27,10 +27,17 @@ type FlightPage=Page<Flight>&{hasMore?:boolean;nextCursor?:string|null}
 const filtersApplied=ref({...filters})
 let listEpoch=0,detailEpoch=0
 const detailLoading=ref(false)
+function fullHistory(){
+  filters.dateFrom='2024-01-01'
+  filters.dateTo='2026-01-01'
+  filters.dataSource='BTS'
+  cursorMode.value=!demoMode
+  search()
+}
 function search(){filtersApplied.value={...filters};cursors.value=[''];load(1)}
 async function load(next=1){
   const epoch=++listEpoch,applied=filtersApplied.value
-  if(!(applied.dateFrom<applied.dateTo&&Date.parse(applied.dateTo)-Date.parse(applied.dateFrom)<=31*86400000)){loading.value=false;error.value='请选择不超过 31 天的有效日期区间（截止日期不含当天）。';return}
+  if(!(applied.dateFrom<applied.dateTo&&Date.parse(applied.dateTo)-Date.parse(applied.dateFrom)<=731*86400000)){loading.value=false;error.value='请选择不超过 731 天的有效日期区间（截止日期不含当天）。';return}
   if(applied.originAirportId&&applied.originAirportId===applied.destinationAirportId){loading.value=false;error.value='始发机场与到达机场不能相同';return}
   loading.value=true;error.value=''
   try{const params=cursorMode.value?{...filtersApplied.value,cursor:cursors.value[next-1]||'',pageSize:12}:{...filtersApplied.value,page:next,pageSize:12}
@@ -93,7 +100,7 @@ onMounted(async()=>{
 <template>
   <PageHeader title="航班运控" description="检索航班、查看延误归因与运控日志。" icon="plane" tone="blue"><template #actions><button class="button" @click="preset(false)">历史航班</button><button class="button accent-button" @click="preset(true)"><AppIcon name="plane" :size="17"/>近期联调航班</button><button v-if="isOperator" class="button primary-button" @click="createError='';createModal?.showModal()">新建模拟航班</button></template></PageHeader>
   <div class="stack">
-    <section class="panel"><header class="panel-heading"><div><h2>航班检索</h2><p>按始发地计划日期检索，单次最多 31 天。</p></div><AppIcon name="search" :size="25"/></header>
+    <section class="panel"><header class="panel-heading"><div><h2>航班检索</h2><p>按始发地计划日期检索，单次最多 731 天。</p></div><AppIcon name="search" :size="25"/></header>
       <form class="filters" @submit.prevent="search()">
         <label>开始日期<input type="date" v-model="filters.dateFrom" required/></label><label>截止日期（不含）<input type="date" v-model="filters.dateTo" required/></label>
         <label>航司<select v-model="filters.carrierId"><option value="">全部航司</option><option v-for="c in carriers" :key="c.id" :value="c.id">{{ c.code }} {{ c.name }}</option></select></label>
@@ -102,7 +109,7 @@ onMounted(async()=>{
         <label>到达机场<select v-model="filters.destinationAirportId"><option value="">全部机场</option><option v-for="a in airports" :key="a.id" :value="a.id">{{ a.code }} {{ a.name }}</option></select></label>
         <label>航班状态<select v-model="filters.status"><option value="">全部状态</option><option v-for="s in states" :key="s" :value="s">{{ label(s) }}</option></select></label>
         <label>数据来源<select v-model="filters.dataSource"><option value="">全部来源</option><option value="BTS">BTS 历史</option><option value="SIMULATED">模拟航班</option></select></label>
-        <div class="button-row"><label v-if="!demoMode" style="display:flex;align-items:center;gap:7px"><input v-model="cursorMode" type="checkbox" style="width:17px;min-height:17px;box-shadow:none" @change="search()"/>深分页模式</label><button type="button" class="button" @click="preset(false)">重置</button><button class="button primary-button" :disabled="loading"><AppIcon name="search" :size="17"/>查询航班</button></div>
+        <div class="button-row"><label v-if="!demoMode" style="display:flex;align-items:center;gap:7px"><input v-model="cursorMode" type="checkbox" style="width:17px;min-height:17px;box-shadow:none" @change="search()"/>深分页模式</label><button type="button" class="button" :disabled="loading" @click="fullHistory">完整两年</button><button type="button" class="button" @click="preset(false)">重置</button><button class="button primary-button" :disabled="loading"><AppIcon name="search" :size="17"/>查询航班</button></div>
       </form>
     </section>
     <section class="panel"><header class="panel-heading"><div><h2>航班列表</h2><p>{{ demoMode?'本机模拟样本':'数据库查询' }} · {{ cursorMode?'本页 '+items.length+' 条':'共 '+total.toLocaleString()+' 条' }}</p></div><button class="icon-button" aria-label="刷新航班列表" @click="load(page)"><AppIcon name="refresh"/></button></header>

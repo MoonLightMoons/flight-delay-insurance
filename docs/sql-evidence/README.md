@@ -9,6 +9,7 @@
 
 | 验证目标 | 记录与范围 | 复现入口 |
 | --- | --- | --- |
+| 两年检索与精算 | [游标分页与预聚合实测](two-year-analytics.md) | [部署与刷新](../design/analytics.md#两年汇总) |
 | 航班规模、分区与索引 | [航班入库与查询](flight-import-and-query.md)涵盖 24 个月对账、主表计数和 ATL → MIA 执行计划 | [全量核验 SQL](../../sql/ops/flight-bts-verify.sql) · [航线查询对照](../../sql/optimization/flight-bts-route-explain.sql) |
 | 投保与条款问答 | [投保记录](policy/README.md)按日期列出团队库小样本、隔离环境事务和检索评测 | [投保联调步骤](../../scripts/policy/README.md) |
 | 理赔与资金一致性 | [联合验证](settlement.md)记录正式表外键、触发器和单连接回滚。脚本仅复现临时表用例 | [清算回归脚本](../../scripts/verify_settlement.py) |

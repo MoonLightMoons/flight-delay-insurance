@@ -76,8 +76,18 @@ public class FlightQuery {
             return HexFormat.of().formatHex(mac.doFinal(value.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
     }
+    // 先用分区键、航班 ID 限定一页，再补充维表和模拟计划，避免对两年的宽行排序。
+    private List<Map<String,Object>> pageRows(String source, StringBuilder where, String order,
+                                              List<Object> args, boolean offset) {
+        String keys="SELECT STRAIGHT_JOIN f.flight_date,f.flight_id FROM "+source+where+
+            " ORDER BY "+order+" LIMIT ?"+(offset ? " OFFSET ?" : "");
+        String sql="WITH page_keys AS ("+keys+") SELECT "+FIELDS+JOIN+
+            " JOIN page_keys k ON k.flight_date=f.flight_date AND k.flight_id=f.flight_id ORDER BY "+order;
+        return db.queryForList(sql,args.toArray());
+    }
+
     public Map<String,Object> list(Map<String,String> filters,LocalDate start,LocalDate end,Page page) {
-        window(start,end,31); validate(filters);
+        window(start,end,731); validate(filters);
         String dir=filters.getOrDefault("sortOrder","asc");
         require("flightDate".equals(filters.getOrDefault("sortBy","flightDate"))
             && Set.of("asc","desc").contains(dir),"按航班日期升序或降序查询");
@@ -89,15 +99,16 @@ public class FlightQuery {
                 args.add(name.endsWith("Id")?id(filters.get(name)):filters.get(name));
             }
         });
+        String source=filters.containsKey("flightNumber") ?
+            "flight_schedule f JOIN flight_identity i ON i.flight_id=f.flight_id AND i.flight_date=f.flight_date" :
+            "flight_schedule f";
         String order="f.flight_date "+dir+",f.flight_id "+dir;
         String cursor=filters.get("cursor");
         if (cursor==null) {
             require(page.offset()<=10000,"深分页请使用 cursor");
-            String countFrom=filters.containsKey("flightNumber")?
-                "flight_schedule f JOIN flight_identity i ON i.flight_id=f.flight_id":"flight_schedule f";
-            long total=db.queryForObject("SELECT COUNT(*) FROM "+countFrom+where,Long.class,args.toArray());
+            long total=db.queryForObject("SELECT COUNT(*) FROM "+source+where,Long.class,args.toArray());
             args.add(page.pageSize());args.add(page.offset());
-            return page.result(db.queryForList("SELECT "+FIELDS+JOIN+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",args.toArray()),total);
+            return page.result(pageRows(source,where,order,args,true),total);
         }
         require(!filters.containsKey("page"),"cursor 与 page 不能同时使用");
         var context=new TreeMap<>(filters);
@@ -111,7 +122,7 @@ public class FlightQuery {
             args.add(parts[0]);args.add(parts[0]);args.add(id(parts[1]));
         }
         args.add(page.pageSize()+1);
-        var rows=db.queryForList("SELECT "+FIELDS+JOIN+where+" ORDER BY "+order+" LIMIT ?",args.toArray());
+        var rows=pageRows(source,where,order,args,false);
         boolean more=rows.size()>page.pageSize();
         String next=null;
         if (more) {

@@ -20,6 +20,7 @@ server:
     include-message: never
     include-stacktrace: never
 analytics:
+  rollup: ${ANALYTICS_ROLLUP:false}
   url: ${ANALYTICS_DB_URL:}
   username: ${ANALYTICS_DB_USERNAME:}
   password: ${ANALYTICS_DB_PASSWORD:}

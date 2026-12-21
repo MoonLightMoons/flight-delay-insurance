@@ -38,7 +38,7 @@ public class AnalyticsController {
         String tool = AnalyticsQueries.tool(report);
         if (tool == null) throw missing("报表");
         if (!ReportSql.RISK.equals(tool)) actor.allow(Actor.ADMIN);
-        var data = queries.execute(tool, q);
+        var data = queries.execute(tool, q, true);
         data.put("items", data.remove("rows"));
         return ApiResponse.success(data);
     }

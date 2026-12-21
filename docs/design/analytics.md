@@ -13,14 +13,14 @@
 
 | 参数（JSON/Query） | 类型与约束 | 含义 |
 | --- | --- | --- |
-| `dateFrom`、`dateTo` | YYYY-MM-DD，必填，from < to；列表最多 31 天，历史分析最多 366 天 | 按始发地计划航班日期，左闭右开 |
+| `dateFrom`、`dateTo` | YYYY-MM-DD，必填，from < to；列表和历史分析最多 731 天 | 按始发地计划航班日期，左闭右开 |
 | `carrierId` | 可选字符串 ID | 航司内部 ID，与 BTS reporting carrier 对应 |
 | `originAirportId`、`destinationAirportId` | 可选字符串 ID | 起降机场内部 ID，有向航线；A→B 与 B→A 分别统计 |
 | `flightNumber` | 可选字符串，完整匹配；列表、历史准点率使用 | 航班号，需结合日期、航司和航线消除歧义 |
 | `status`、`delayStatus` | 可选，见公共状态枚举；列表使用 | 生命周期与到达延误状态 |
 | `dataSource` | 列表可选 BTS / SIMULATED；历史统计固定 BTS | 区分真实历史记录与模拟业务数据 |
 | `groupBy` | `CARRIER`、`ROUTE`、`DAY`、`MONTH`，按场景支持 | 分组维度 |
-| `limit`、`minSampleCount` | 1–100 / >=1；Agent 返回最多 100 行，排名默认样本下限 30 | 排名结果条数、合格分组最少有效样本数 |
+| `limit`、`minSampleCount` | 1–100 / >=1；管理页按日准点率和结算报表最多 731 行，Agent 返回最多 100 行，排名默认样本下限 30 | 排名结果条数、合格分组最少有效样本数 |
 
 历史查询的基础粒度为 `flight_schedule` 每个航班实例一行，按 `flight_date` 过滤并固定 `data_source='BTS'`。用 `flight_id` 左连接 0 或 1 条 `flight_delay_cause`；保单与理赔等 1:N 数据先按自身粒度预聚合，再按需要连接。
 
@@ -184,13 +184,13 @@ flowchart TD
 }
 ```
 
-`question` 必填，1–1000 字符，`chartPreference` 可选 AUTO / BAR / LINE / PIE / TABLE；仅有充分数据时生成对应图表。对缺失日期、航线或歧义的要求返回 `status: "NEED_CLARIFICATION"` 与具体问题，无查询结果时正常返回空数组；历史日期范围不得超过 366 天。
+`question` 必填，1–1000 字符，`chartPreference` 可选 AUTO / BAR / LINE / PIE / TABLE；仅有充分数据时生成对应图表。对缺失日期、航线或歧义的要求返回 `status: "NEED_CLARIFICATION"` 与具体问题，无查询结果时正常返回空数组；历史日期范围不得超过 731 天。
 
 模型端注册的白名单工具及入参如下。参数均采用 JSON Schema 对象，禁止未声明字段（additionalProperties=false），ID 为正整数的十进制字符串。日期、航线和其他字段的语义同第 1 节。
 
 | 工具 | 必填入参 / 可选入参 | 结果 |
 | --- | --- | --- |
-| `search_flights` | dateFrom/dateTo；可选航司及机场 ID、flightNumber、status、limit（默认 20，上限 100；日期上限 31 天） | 公开航班投影，列表数据及截断标记 |
+| `search_flights` | dateFrom/dateTo；可选航司及机场 ID、flightNumber、status、limit（默认 20，上限 100；日期上限 731 天） | 公开航班投影，列表数据及截断标记 |
 | `get_on_time_rates` | dateFrom/dateTo/groupBy（CARRIER、DAY、MONTH）；可选航司、机场、flightNumber、limit | 场景 B 数据 |
 | `get_route_delay_rates` | dateFrom/dateTo；可选航司、机场、minSampleCount（默认 30）、limit | 场景 C 排名 |
 | `get_delay_causes` | dateFrom/dateTo；可选航司、机场 | 场景 D 五类归因及覆盖 |
@@ -223,7 +223,7 @@ flowchart TD
 
 - 查询工具只允许调用审查过的 SELECT 模板或授权视图；大模型输出工具名及参数而非任意 SQL 文本。由服务端根据枚举选择模板和固定投影，所有值使用 MyBatis/JDBC 参数绑定，禁止将模型文字拼接为 SQL、表名、排序表达式或函数。
 - 在模板注册阶段进行 SQL 静态解析，检查单条只读 SELECT、允许的表/视图、列、连接及函数；拒绝写入、DDL、多语句、锁定读取、调用存储过程和文件读写。执行前校验模板标识、参数、日期、行数、权限与数据源；执行账号仅授予公共航班投影、归因、基础资料和必要的聚合结算视图 SELECT 权限。具体授权视图例如 `v_analytics_flights`、`v_analytics_delay_causes`、`v_analytics_settlement_daily`（仅按日币种聚合），由航班运控与数据库负责人落地并确认。
-- 从库 Agent 账号与普通业务账号隔离，使用专用数据源独立连接池；服务端最大返回 100 行、SQL 执行时间 5 秒、单次 Agent 请求最多 3 次工具调用、总体请求 30 秒、分析账号并发初值 2（后续压测调优）。SQL 侧设置 LIMIT（允许多取一行判断是否截断，实际回传最多 100 行）与 MySQL SELECT 执行时限，JDBC 设置 query timeout/max rows，超时应取消执行并回收连接。对无法在限定时间完成的长区间查询提示缩小范围或使用预聚合报表。
+- 从库 Agent 账号与普通业务账号隔离，使用专用数据源独立连接池；Agent 最大返回 100 行、SQL 执行时间 5 秒、单次 Agent 请求最多 3 次工具调用、总体请求 30 秒、分析账号并发初值 2（后续压测调优）。SQL 侧设置 LIMIT（允许多取一行判断是否截断，实际回传最多 100 行）与 MySQL SELECT 执行时限，JDBC 设置 query timeout/max rows，超时应取消执行并回收连接。对无法在限定时间完成的长区间查询提示缩小范围或使用预聚合报表。
 - 读取从库数据水位，复制不可用/过度滞后（初值 60 秒，待联审确认）或权限失败时返回错误，查询不回退主库。工具输出按列类型序列化，披露样本数、覆盖、时间范围和口径版本。日志记录查询 ID、模板名、经过脱敏的参数、执行时长、行数、数据源及失败原因；不记录密钥或旅客隐私。
 - 异常、无数据和模型调用失败由统一 REST 错误约定处理。仅向模型发送必要聚合数据和公开航班字段；后端返回原始类型化结果，图表数值由后端直接从查询结果生成。
 - 统计数值全部由服务端生成：`AgentFacts.conclusions` 按固定模板输出比例（`81.3%`）、班次（`1,234 班`）、延误分钟（`18.8 分钟`）与金额（`1,234.50 元`），响应中的 `facts` 直接来自这份结果。模型的分析文字原样保留在 `answer`，不做事后数字剔除或正则核验；它与 `facts` 并列展示，前端明确标注“AI 分析仅供参考，具体数据以数据库统计结果为准”。
@@ -385,3 +385,37 @@ chartSpec 由服务端根据查询结果构建，限定 BAR、LINE、PIE、TABLE
 | 从库约束 | 只读账号只能读取白名单视图，查询超限截断/拒绝，查询超时后取消，从库故障返回明确错误 |
 | 图表 | 图表标签、顺序、数值与查询原始行逐项一致；0 和 null 正确区分；样本不足展示说明 |
 | 精算结果 | 使用基准 SQL 评估工具选择、参数准确率、数值一致性、图表一致性及非法调用拦截；本阶段仅推演，实际模型、从库查询与 UI 图表实现待下一阶段 |
+
+## 两年汇总
+
+前端“完整两年”使用 `[2024-01-01, 2026-01-01)`。航班按始发地计划出发日统计，资金按 UTC 入账日统计。日、月、航司分组都可覆盖 731 天。GET 准点率与结算按日默认返回最多 731 行，Agent 工具保持 100 行上限。列表使用 `cursor=` 请求第一页，按日期与 flight_id 取页后关联维表。跨页沿用同一筛选、排序和上次 nextCursor。
+
+### 部署与复算
+
+在仓库根目录用 JDK 21、MySQL Connector/J 和具备创建视图、临时表及写入权限的开发账号执行。连接参数为 DB_URL、DB_USERNAME、DB_PASSWORD，进程变量优先，缺项从 .env 读取。脚本只在团队主库执行。先确认 2024—2025 年 BTS 已清洗入库，共 14,080,679 班，航班标识、航班事实和延误归因已经核对。首次部署会产生大批复制日志，需预留同步窗口。
+
+~~~powershell
+$jdbc = "$env:USERPROFILE/.m2/repository/com/mysql/mysql-connector-j/9.7.0/mysql-connector-j-9.7.0.jar"
+java -cp $jdbc scripts/backend/RefreshRollup.java
+~~~
+
+[刷新程序](../../scripts/backend/RefreshRollup.java) 读取[汇总定义](../../sql/schema/analytics-rollup.sql)和[天气样本定义](../../sql/schema/analytics-weather.sql)。命名锁串行执行。每月在独立事务内重建三种粒度，核对班数后提交。中断后原命令跳过已完成的月份。BTS 源数据修正后，命令末尾追加月份如 `2025-12`，重算该月并重建天气样本。更换数据集时同时调整快照日期、总量检查及页面快捷日期。汇总范围内默认使用已验证的 BTS 静态快照，资金统计继续读取实时流水视图。
+
+等从库复制追平后，再按部署环境向视图定义者授予两张底表的 SELECT，向分析账号授予以下四个视图的 SELECT。保持原有四个视图授权。校验分析账号可读、从库只读、心跳在 60 秒内后，在本机 .env 启用 `ANALYTICS_ROLLUP=true` 并重启后端。默认关闭以兼容仅部署基础视图的环境。
+
+~~~sql
+GRANT SELECT ON flight_delay_insurance.v_analytics_rollup TO 'adb_agent'@'%';
+GRANT SELECT ON flight_delay_insurance.v_analytics_weather TO 'adb_agent'@'%';
+GRANT SELECT ON flight_delay_insurance.v_analytics_rollup_routes TO 'adb_agent'@'%';
+GRANT SELECT ON flight_delay_insurance.v_analytics_airports TO 'adb_agent'@'%';
+SELECT grain, COUNT(*) AS buckets, SUM(total) AS flights, SUM(eligible) AS eligible,
+       SUM(delay_count) AS delayed_flights, SUM(severe) AS severe_flights
+FROM v_analytics_rollup GROUP BY grain;
+~~~
+
+### 查询口径
+
+- C 保存各航司逐日计数和分钟数。准点率、取消率及平均分钟数从合计的分子分母计算。五类归因仅累计五项均有值的延误航班。
+- D 保存逐日航线，M 保存整月航线。完整月份读 M，两端剩余天数读 D。跨月且没有完整月份时只读 D。样本量下限在合并后判断。每条航线先汇总成一行，再关联机场代码和天气事件。
+- 天气阈值默认严格大于 120 分钟。自定义非负阈值从 189,008 条正天气延误样本筛选，分母沿用汇总中的天气已知航班。有效到达且晚到不足 15 分钟的航班按天气延误 0 分钟计入。
+- 航班号、按航司筛航线、按机场筛航司等更细的交叉筛选使用原始视图，保留 5 秒执行限制。超时可缩小区间。
