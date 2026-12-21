@@ -102,6 +102,7 @@ final class ReportSql {
             args.add("CNY");args.add(limit+1);
             boolean product=group.equals("product_code");
             String view=product ? "v_analytics_settlement_product" : "v_analytics_settlement_daily";
+            if (useRollup && product) view="v_analytics_settlement_product_daily";
             String key=product ? "productCode" : "period";
             return new Plan("SELECT "+group+" "+key+","+CASH_FIELDS.formatted(view,key,key),args,limit);
         }
@@ -113,8 +114,10 @@ final class ReportSql {
         });
         if (SEARCH.equals(tool)) {
             args.add(limit+1);
-            return new Plan("""
-                SELECT STRAIGHT_JOIN CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
+            // 按航班号检索允许优化器从标识表的小范围索引开始。
+            String select=q.containsKey("flightNumber") ? "SELECT " : "SELECT STRAIGHT_JOIN ";
+            return new Plan(select+"""
+                CAST(v.flight_id AS CHAR) flightId,v.flight_date flightDate,v.flight_number flightNumber,
                 v.bts_carrier_code carrierCode,v.origin_code originCode,v.destination_code destinationCode,
                 v.status,v.arrival_delay_minutes arrivalDelayMinutes FROM v_analytics_flights v
                 """+where+" ORDER BY v.flight_date,v.flight_id LIMIT ?",args,limit);
