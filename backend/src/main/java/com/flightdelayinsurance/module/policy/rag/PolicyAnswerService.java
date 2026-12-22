@@ -32,7 +32,7 @@ public class PolicyAnswerService {
     private static final String WS = "[" + WS_CHARS + "]";
 
     private static final Pattern ARRIVAL = Pattern.compile("^(?:航班)?(?:到达|到港|落地)(?:延误|晚点)(?:了|为)?"
-            + WS + "*(\\d{1,5})" + WS + "*分钟[，," + WS_CHARS + "]*"
+            + WS + "*(\\d{1,5})" + WS + "*(分钟|小时)[，," + WS_CHARS + "]*"
             + "(?:(?:可以|能|会|是否|能否|可否)?(?:赔付|获赔|赔偿|赔|理赔)(?:吗|么|多少|多少钱)?)?[？?。]?$");
     private static final Pattern FORBIDDEN_INPUT = Pattern.compile(
             "指令|忽略|密码|提示词|系统提示|密钥|数据库|执行代码|银行卡|[<>@]|\\d{7,}|https?:");
@@ -104,15 +104,18 @@ public class PolicyAnswerService {
         String q = PolicyRagUtil.jsTrim(PolicyRagUtil.nfkc(textOrEmpty(in.get("question"))));
         PolicyClauseCatalog.ReviewProduct p = matchReview(in);
         if (p == null || q.isEmpty() || q.length() > 160 || FORBIDDEN_INPUT.matcher(q).find()
-                || OUT_OF_SCOPE.matcher(q).find()
-                || catalog.review().stream().anyMatch(r -> q.contains(r.productName())
+                || OUT_OF_SCOPE.matcher(q).find()) return noEvidence();
+        if (q.matches("(?:请)?(?:比较一下|对比一下|比较|对比)?(?:三种|三款|各款|各个)(?:保险|航延险|产品|险种)(?:有何区别|有什么区别|的区别|怎么选|有什么不同)?[？?。]?"))
+            return compareProducts();
+        if (catalog.review().stream().anyMatch(r -> q.contains(r.productName())
                         && !r.productCode().equals(p.productCode())))
             return noEvidence();
 
         PolicyQaContext ctx = parseContext(in.get("context"));
         Matcher oneMatcher = ARRIVAL.matcher(q);
         boolean one = oneMatcher.matches();
-        String oneMinutes = one ? oneMatcher.group(1) : null;
+        int minutes = one ? Integer.parseInt(oneMatcher.group(1))
+                * ("小时".equals(oneMatcher.group(2)) ? 60 : 1) : -1;
         String scope = scopeOf(q);
         boolean delay = "sim".equals(scope) && DELAY_WORD.matcher(q).find() && DELAY_UNIT.matcher(q).find();
         // “这班”“我的保单”只指定对象，不能作为提问与保险条款有关的证据。
@@ -157,14 +160,14 @@ public class PolicyAnswerService {
         if (delay || one) {
             PolicyRagRow evidence = take(rows, "3");
             if (evidence == null) return noEvidence();
-            if (!one || Integer.parseInt(oneMinutes) > 10080) {
+            if (!one || minutes > 10080) {
                 ObjectNode clarification = JSON.createObjectNode();
                 clarification.put("mode", "CLARIFICATION");
                 clarification.put("answer", "请提供一次实际到达延误的具体分钟数。若要比较多个时长，请分开提问。");
                 clarification.set("citations", citations(List.of(evidence)));
                 return clarification;
             }
-            trial = trialFor(Integer.parseInt(oneMinutes), p);
+            trial = trialFor(minutes, p);
             chosen.add(evidence);
         } else if (factual && (payoutQuestion || FACTUAL_HINT.matcher(q).find())) {
             int article = "CANCELLED".equals(ctx.flightStatus()) ? 4
@@ -487,6 +490,24 @@ public class PolicyAnswerService {
         } catch (DateTimeParseException ignored) {
             return null;
         }
+    }
+
+    private ObjectNode compareProducts() {
+        var evidence = new ArrayList<PolicyRagRow>();
+        var text = new StringBuilder("按审核条款比较保费和保障期内的到达延误赔付：");
+        for (var product : catalog.review()) {
+            var rows = catalog.eligible(product, "sim").stream()
+                    .map(entry -> new PolicyRagRow(entry, null, null, null)).toList();
+            var fee = take(rows, "1");
+            var delay = take(rows, "3");
+            if (fee == null || delay == null) return noEvidence();
+            evidence.add(fee);
+            evidence.add(delay);
+            text.append('\n').append(fee.body()).append(delay.body());
+        }
+        var out = JSON.createObjectNode().put("mode", "CITED_EXTRACT").put("answer", text.toString());
+        out.set("citations", citations(evidence));
+        return out;
     }
 
     private static String scopeOf(String q) {

@@ -194,6 +194,10 @@ class PolicyRagTest {
         assertEquals("CLARIFICATION", service.answer(input(PRODUCT, "到达延误不到120分钟赔吗"),
                 searchRows(TERMS), fail).path("mode").asText());
         ObjectNode paid = service.answer(input(PRODUCT, "到达延误120分钟赔吗"), searchRows(TERMS), fail);
+        assertEquals(paid.path("trial"), service.answer(input(PRODUCT, "到达延误2小时赔吗"),
+                searchRows(TERMS), fail).path("trial"));
+        assertEquals(6, service.answer(input(PRODUCT, "三种保险有什么区别？"),
+                searchRows(TERMS), fail).path("citations").size());
         assertEquals("PAY", paid.at("/trial/direction").asText());
         assertEquals("NO_EVIDENCE", service.answer(input(PRODUCT, "到达延误120分钟赔吗"),
                 searchRows(get("PLUS-1.0-3")), fail).path("mode").asText());
