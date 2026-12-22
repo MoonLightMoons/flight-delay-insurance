@@ -21,6 +21,9 @@ def login(user, password):
     def api(path, body=None):
         data = json.dumps(body).encode() if body is not None else None
         with urlopen(Request(BASE + path, data, headers), timeout=60) as response:
+            if path == 'ai/chat':
+                assert response.headers.get_content_type() == 'text/event-stream'
+                return [json.loads(line[5:]) for line in response if line.startswith(b'data:')]
             return json.load(response)['data']
 
     auth = api('auth/login', {'username': user, 'password': password})
@@ -113,13 +116,52 @@ def history(people):
     assert cancellations, '样本需包含一份已赔付的取消保单'
 
 
+def chat_regression(accounts):
+    with login('admin', accounts['admin']) as api:
+        previous = None
+        for question, month in [('2025年12月各航司单日最多取消多少班？请使用flight_sql并画柱状图', '2025-12-01'),
+                                ('那上个月呢？', '2025-11-01')]:
+            events = api('ai/chat', dict(topic='analytics', question=question, previous=previous))
+            assert any(e.get('delta') for e in events), '未收到 DeepSeek 文本增量'
+            assert any(e.get('tool') == 'flight_sql' and e['parameters']['dateFrom'] == month for e in events)
+            assert events[-1]['result']['chart']['type'] == 'BAR'
+            previous = events[-1]['previous']
+            print('通过航司日统计', month)
+    with login('passenger', accounts['passenger']) as api:
+        items = api('insurance-products')['items']
+        product = next(p for p in items if p['productCode'] == 'STD')
+        previous = None
+        for question, amount in [('到达延误119分钟赔吗', 0), ('那2小时呢？', 200), ('为什么？', 200)]:
+            body = dict(topic='policy', productId=product['productId'], question=question, previous=previous)
+            events = api('ai/chat', body)
+            assert Decimal(events[-1]['result']['trial']['payoutAmount']) == amount
+            previous = events[-1]['previous']
+        other = next(p for p in items if p['productCode'] != 'STD')
+        for invalid, status in [(dict(body, productId=other['productId']), 400),
+                                (dict(topic='analytics', question='航班统计'), 403)]:
+            try:
+                api('ai/chat', invalid)
+            except HTTPError as error:
+                assert error.code == status
+            else:
+                raise AssertionError('未拒绝跨范围对话')
+        print('通过旅客追问和权限隔离')
+
+
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('请勿使用 -O 关闭断言')
-    if not (ROOT/'课设测试账号.txt').is_file() or not (ROOT/'典型旅客账号.csv').is_file():
+    credentials = ROOT/'课设测试账号.txt'
+    if not credentials.is_file():
+        credentials = ROOT/'测试账号.txt'
+    chat_only = os.getenv('FDI_CHAT_ONLY') == '1'
+    if not credentials.is_file() or (not chat_only and not (ROOT/'典型旅客账号.csv').is_file()):
         raise SystemExit('请设置 FDI_TEST_DIR 指向测试账号目录，格式见 docs/design/analytics.md')
-    lines = (ROOT/'课设测试账号.txt').read_text(encoding='utf-8-sig').splitlines()
+    lines = credentials.read_text(encoding='utf-8-sig').splitlines()
     accounts = dict(line.split('\t',1) for line in lines if '\t' in line)
+    if chat_only:
+        chat_regression(accounts)
+        raise SystemExit(0)
     with login('admin', accounts['admin']) as admin:
         analytics(admin)
     with login('passenger', accounts['passenger']) as passenger:
