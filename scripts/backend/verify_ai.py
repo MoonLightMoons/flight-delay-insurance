@@ -88,8 +88,12 @@ def products(api):
     assert {'BASIC','STD','PLUS'} <= tested
     for question, mode in [('保费多少钱？','GROUNDED_GENERATION'), ('北京明天天气怎么样？','NO_EVIDENCE')]:
         r = api('policy-questions', {'question': question,'productId': item['productId']})
-        assert r['mode'] == mode and bool(r['citations']) == (mode == 'GROUNDED_GENERATION'), question
-        print('通过', mode)
+        if mode == 'GROUNDED_GENERATION':
+            assert r['mode'] in ('GROUNDED_GENERATION','CITED_EXTRACT') and r['citations'], question
+            assert f"{Decimal(item['premiumAmount']):g}".split('.')[0] + '元' in r['answer'], question
+        else:
+            assert r['mode'] == mode and not r['citations'], question
+        print('通过', r['mode'])
 
 
 def history(people):
@@ -124,21 +128,33 @@ def history(people):
 def chat_regression(accounts):
     with login('admin', accounts['admin']) as api:
         previous = None
-        for question, field, expected in [
-            ('2025年12月一共有多少班航班？不要分组，给出总数', 'flightCount', 582304),
-            ('2025年12月延误率恰好100%的航线一共有多少条？有效样本至少1班。', 'routeCount', 38),
-            ('2025年12月有没有延误率超过100%的航线？', 'routeCount', 0),
+        for question, expected in [
+            ('2025年12月一共有多少班航班？不要分组，给出总数', 582304),
+            ('2025年12月延误率恰好100%的航线一共有多少条？有效样本至少1班。', 38),
+            ('2025年12月有没有延误率超过100%的航线？', 0),
         ]:
             events = api('ai/chat', dict(topic='analytics', question=question))
             result = events[-1]['result']
-            assert result['results'][0]['rows'] == [{field: expected}], question
-            assert f"{expected} {'班' if field == 'flightCount' else '条'}" in result['answer'], question
+            # SQL 别名、执行顺序由模型决定。分别核验数据库结果和最终回答。
+            values = [value for report in result['results'] for row in report['rows']
+                      for value in row.values() if type(value) in (int, float)]
+            answer = result['answer'].replace(',', '').replace(' ', '')
+            if expected:
+                assert expected in values and str(expected) in answer, question
+            else:
+                # 可以查询超过上限的条数，或直接查询最高延误率。
+                proof = any(
+                    (value == 0 and (len(row) == 1 or 'count' in key.lower() or 'over' in key.lower()))
+                    or (value in (1, 100) and 'max' in key.lower() and 'rate' in key.lower())
+                    for report in result['results'] for row in report['rows'] for key, value in row.items()
+                    if type(value) in (int, float))
+                assert proof and any(w in answer for w in ('没有','不存在','0条','无航线')), question
         print('通过 BTS 总数及航线延误率边界')
         for question, month in [('2025年12月各航司单日最多取消多少班？请使用execute_sql并画柱状图', '2025-12-01'),
                                 ('那上个月呢？', '2025-11-01')]:
             events = api('ai/chat', dict(topic='analytics', question=question, previous=previous))
             assert any(e.get('delta') for e in events), '未收到 DeepSeek 文本增量'
-            assert any(e.get('tool') == 'execute_sql' and e.get('parameters', {}).get('dateFrom') == month for e in events)
+            assert any(e.get('tool') == 'execute_sql' and month in e.get('parameters', {}).get('dateLiterals', '').split(',') for e in events)
             assert events[-1]['result']['chart']['type'] == 'BAR'
             previous = events[-1]['previous']
             print('通过航司日统计', month)
@@ -149,7 +165,12 @@ def chat_regression(accounts):
         for question, amount in [('到达延误119分钟赔吗', 0), ('那2小时呢？', 200), ('为什么？', 200)]:
             body = dict(topic='policy', productId=product['productId'], question=question, previous=previous)
             events = api('ai/chat', body)
-            assert Decimal(events[-1]['result']['trial']['payoutAmount']) == amount
+            reply = events[-1]['result']
+            if 'trial' in reply:
+                assert Decimal(reply['trial']['payoutAmount']) == amount
+            else:
+                assert question == '为什么？' and '200元' in reply['answer'] and '120分钟' in reply['answer']
+                assert 'STD-1.0-3' in {c['id'] for c in reply['citations']}
             previous = events[-1]['previous']
         other = next(p for p in items if p['productCode'] != 'STD')
         for invalid, status in [(dict(body, productId=other['productId']), 400),

@@ -1,97 +1,63 @@
-# 精算与条款问答的共用工具循环
+# Java Agent 与只读工具
 
-原有两个单次入口保留请求与响应格式。业务模式下，精算、投保、理赔共用 AssistantChat 和 POST /api/ai/chat。单轮工具缓存随请求结束释放，多轮追问通过服务端短期记忆衔接。
+投保、理赔、购险建议和精算共用 Spring Boot 进程内的 `AgentLoop`、`ToolRegistry`、`AssistantChat` 和 `POST /api/ai/chat`。原有单轮接口继续可用。管理员和旅客各用自己的模型配置，工具权限取自登录身份。代码入口见 [ai](../../backend/src/main/java/com/flightdelayinsurance/module/ai)、[PolicyAgent](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyAgent.java) 和 [AnalyticsAgentService](../../backend/src/main/java/com/flightdelayinsurance/module/analytics/AnalyticsAgentService.java)。
 
-1. 控制器从当前登录身份决定可用工具。模型返回的角色、工具名和参数都不能扩大授权范围。
-2. AgentLoop 将模型请求按原顺序分派给业务处理器，使用 tool_call_id 把结果传回。相同工具名与完全相同的参数字符串复用本次结果，整轮没有新调用时停止。
-3. 新一轮或新调用开始前检查 45 秒时间预算和 96,000 字符的累计消息增量预算。预算不打断正在执行的请求，最后一次收尾调用可能额外耗时。AGENT_MAX_TOOL_CALLS 默认为 0，正整数可进一步限制精算工具次数。统计查询最多 100 行，完整传回模型，保留 truncated。若模型没有产生可用答案，检查原始行和引用。
-4. 图表由服务端根据真实结果生成。金额原始值保留两位小数，仅图表序列转为数值。
-
-## 条款问答
-
-POST /api/policy-questions 先校验产品版本或本人保单，核对检索片段和审核原文。DeepSeek 可以调用 read_clauses 取得该问题的材料。原文范围由后端决定。生成内容需要通过引用和数值校验，否则返回审核原文。其他兼容模型保留结构化生成路径。
-
-明确到达延误的中文小时、小时加分钟或小数小时换算成分钟，试算直接由 Java 执行。起飞延误不能据此认定到达延误。三种保险有什么区别这一类问题提取每款审核产品第 1、3 条，展示保费和延误赔付，不能据此推断实际在售状态。
-
-查询本人理赔状态时由服务端校验保单归属，结合理赔结果、拒赔原因和入账流水作答。假设延误的试算保持独立。达到保障期边界时需核验事件时间。
-
-## 管理员精算
-
-POST /api/analytics/agent/queries 保留原有统计工具。仅保险管理员可以使用 execute_sql。模型可生成下列语法的查询，函数可选 MAX、MIN、AVG、SUM，金额列可选 payout_amount 或 premium_amount。统计日为 UTC，区间左闭右开，只计有记录的日期。
-
-```sql
-SELECT product_code, MAX(payout_amount)
-FROM v_analytics_settlement_product_daily
-WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01'
-GROUP BY product_code
+```mermaid
+flowchart LR
+  U[问题和 previous] --> B[认证与业务对象校验]
+  B --> M[加载本范围历史并注册工具]
+  M --> L[模型判断]
+  L -->|按需调用| T[ToolRegistry]
+  T --> S[从库报表或受控 SQL]
+  T --> R[审核条款检索]
+  T --> P[本人数据或规则计算]
+  T --> G[按真实结果绘图]
+  S & R & P & G --> F[工具事件与 tool_call_id 回传]
+  F --> L
+  L -->|澄清或结束| V[核验引用、金额与业务事实]
+  V --> U2[最终答复及下一轮凭据]
 ```
 
-AnalystSql 解析单条受限语句，按授权视图和列重建 SQL，限定 2024 至 2025 两年，绑定日期、过滤值和行数，资金固定 CNY，通过 ReplicaReader 执行。没有直通 SQL、明细表访问或主库回退。手动工具接口仍限原有工具。
+## 工具与权限
 
-### 统一查询入口
+| 工具 | 适用范围 | 事实来源 |
+| --- | --- | --- |
+| search_knowledge | 旅客、已启用检索的管理员 | 审核清单、bge-m3、Qdrant 语义和稀疏召回、RRF、bge-reranker-v2-m3。重排失败保留融合排序 |
+| current_context | 旅客 | 所选产品、航班和本人保单的可展示状态 |
+| claim_record | 本人保单 | 后端校验保单、旅客及对应理赔入账流水 |
+| calculate_payout | 旅客 | 结构化小时与分钟或本人实际到达事件，按匹配版本试算 |
+| route_risk | 有航线的旅客 | 绑定航班起降机场的 BTS 历史统计，模型只能选择日期 |
+| execute_sql、build_chart | 管理员 | 授权汇总视图、最近一次有效统计结果的真实列 |
+| 六个报表工具 | 获准访问精算的角色 | 现有航班明细、准点率、延误率、归因、天气和结算统计 |
 
-- SHOW TABLES 和 DESCRIBE 返回三张授权视图的逻辑目录。SHOW INDEX FROM 说明视图无独立索引。EXPLAIN SELECT 只执行重建的聚合计划，返回访问方式、估算行数、过滤比例、索引及 Extra。目录和计划作为工具上下文，不计入业务结果。
-- 支持跨多个指标聚合、COUNT(*)、COUNT(DISTINCT 维度)、维度等值过滤、GROUP BY、ORDER BY 和 LIMIT 1 到 100。AS 别名用于排序，响应沿用规范字段名。不能直接执行任意 SQL。COUNT(*) 统计日汇总记录数，航班总量取 SUM(total)。
-- 对明确的整月或全年航班总数、合计保费和赔付比、延误率等于或超过 100% 的航线计数，ExactReport 直接执行确定性查询并格式化。航线按有向机场对聚合，有效班次至少一班，比较延误班次与有效班次后在外层计数。额外筛选、其他阈值和复杂比较仍交给模型编排。
+模型可以澄清、调用多个工具或结束。Java 不重写用户追问，不按问句切换 SQL，也不覆盖模型选定的统计参数。工具执行时发出 SSE 记录，含名称、耗时、行数或错误类型。完全重复的调用在本轮复用，未执行的调用不计为新查询。普通精算可流式输出，含资金和检索材料的结果先核验。多轮凭据绑定身份、主题和业务对象，进程内保留最近 6 轮，15 分钟失效，最多 256 份快照。重启或切换对象后需新建会话。
 
-## 本地验证
+每轮在发起新的模型或工具调用前检查 45 秒和 96,000 字符的上下文增量预算。模型和数据库另有请求超时，正在执行的请求或精算收尾可能超出该预算。精算可额外配置 AGENT_MAX_TOOL_CALLS。请勿在问题中输入个人隐私、凭据或敏感记录，提问和必要的工具结果会发送给已配置的外部模型。
 
-在 backend 执行 mvnw.cmd test 和 mvnw.cmd clean verify。AgentLoopTest 验证六次不同请求后遇到重复会停止，AnalyticsAgentFlowTest 验证第 24 行返回模型、非管理员无法分派 SQL、日期绑定和金额图表。PolicyRagTest 覆盖小时换算和六条引用。
+## 统一查询入口
 
-2026-12-22 使用本地 MySQL 从库、Qdrant 与 DeepSeek 联调。管理员询问 2025 年 12 月各产品单日最高赔款，模拟流水返回 BASIC 2900 元、PLUS 19800 元、STD 6800 元。旅客访问精算接口得到 HTTP 403。标准版到达延误 2 小时试算 200 元，保费和截止时间问答均生成带引用的回答。既有回归覆盖七组分析、九项赔付边界、生成与拒答、五个历史旅客案例。
+[AnalystSql](../../backend/src/main/java/com/flightdelayinsurance/module/analytics/AnalystSql.java) 管理逻辑目录。[ReadQuery](../../backend/src/main/java/com/flightdelayinsurance/module/analytics/ReadQuery.java) 递归构造只读语法树，限定表来源、函数、列投影和语法，标识符按规则引用，值交给 JDBC 绑定。每个叶表都替换为限定 2024 至 2025 年的投影，CTE 和子查询逐层解析。MySQL 负责字段作用域、类型、分组语义和计算。
 
-## 多轮对话与流式响应
+| 逻辑来源 | 行粒度 | 说明 |
+| --- | --- | --- |
+| v_analytics_rollup | 航司日 | grain=C，按 bts_carrier_code 查航司 |
+| v_analytics_rollup_routes | 有向航线日 | 映射到带 origin_code、destination_code 的 v_analytics_rollup，grain=D。用三字码匹配机场 |
+| v_analytics_settlement_product_daily | 保险产品日 | 模拟 CNY 流水，日期按 UTC |
 
-前端用带登录令牌的 fetch 发起 POST，响应为 UTF-8 的 text/event-stream。请求包含 topic（analytics 或 policy）和 question。旅客沿用 productId、flightId 或 policyId。追问携带上轮返回的 previous。浏览器只在当前组件中显示历史，刷新页面或点击新对话会重新开始。
+支持 SHOW TABLES、DESCRIBE、SHOW INDEX FROM、EXPLAIN SELECT，以及聚合、表达式、CASE、JOIN ON、HAVING、派生表、子查询、非递归 CTE、窗口排名与排序。目录返回授权投影，视图没有独立索引。EXPLAIN 在账号有权限时返回裁剪后的计划，此次本机账号因 MySQL 1345 无法查看，允许继续查询。禁止任意表、任意函数和多语句。查询最多 8 个来源、6 层 SELECT、100 行结果，连接池并发 2，执行超时 5 秒。要求从库只读且心跳在 60 秒内，失败不切回主库。
 
-- 服务端重新检查登录角色和保单归属。对话凭据绑定 actor、主题、产品、保单和航班。内存中最多保留 256 个轮次快照，每个快照包含最近 6 轮，15 分钟后失效，后续读取时清理。服务重启后需新建对话，多实例部署需会话亲和或共享存储。
-- phase 提示阶段，tool 记录实际调用、时间、返回行数或引用数。精算模型读取工具返回后，DeepSeek 的答复以 delta 增量传输。最终 result 包含完整答案、图表和数据。前端只展示最新一轮图表，历史文字和执行记录可回看。断流时提示错误，停止按钮终止浏览器接收，已发出的模型调用可能继续计费。
-- 精算追问向模型提供历史问题和回答摘要，要求重新读取统计数据。旅客追问只解析明确到达延误后的时长变化和依据追问，逐次校验保单和审核条款。旅客端显示处理进度，最终答复通过引用和金额校验后整条显示。通用开放域对话不在当前范围内。
-- 发生 400 或 403 时检查对话是否过期以及当前角色和业务对象。流建立后的错误通过 error 和 status 字段传递。兼容的旧问答接口、手动统计与演示入口仍可使用。
+航班量取 SUM(total)，COUNT(*) 只统计汇总行。关联不同粒度前应分别聚合，避免重复计数。模型可以给输出列取别名。图表序列仅来自查询结果。资金数字按已知金额字段及引用原文核对，不能覆盖所有别名、单位和语义关系。模型仍可能选择错误指标或分母，答辩时应同时展示工具结果。
 
-## 航班统计扩展
+## 复测
 
-航班和资金共用 execute_sql。航司日视图固定 grain='C'，航线日视图固定 grain='D'，避免不同粒度重复累加。均值仅统计该航司有数据的日期。
-
-```sql
-SELECT bts_carrier_code, MAX(cancelled)
-FROM v_analytics_rollup
-WHERE flight_date >= '2025-12-01' AND flight_date < '2026-01-01'
-GROUP BY bts_carrier_code
-```
-
-## 浏览器验收记录
-
-2026-12-22 在本地 Vite 预览代理、独立 Spring Boot 测试端口、Docker MySQL 和 Qdrant 上使用 Edge 验收。测试结束退出测试账号。
-
-| 场景 | 结果 |
-| --- | --- |
-| 管理员问 2025 年 12 月各航司单日最多取消多少班，再问那上个月呢 | 依次查询 12 月和 11 月，各 14 行并生成柱状图，两轮均收到多个文本增量 |
-| 标准版到达延误 119 分钟，追问那 2 小时呢 | 分别试算 0 和 200 元，新对话后可见轮次归零 |
-| 理赔详情内查询本人保单的赔付情况 | 返回审核依据和一条引用 |
-| 改产品复用上一轮凭据 | HTTP 400 |
-| 运控员访问旅客工具、旅客和运控员访问精算 | 均为 HTTP 403 |
-
-在仓库根目录使用 PowerShell 运行以下命令可单独复测对话。端口改为本次启动的业务后端端口。测试会调用真实模型，要求当前标准版为 120 分钟赔 200 元。脚本从 local-docs 下的课设测试账号.txt 或测试账号.txt 读取测试账号。
+先启动本地 MySQL 主从、心跳、Qdrant 和业务后端。准备 `local-docs/测试账号.txt`（用户名与密码用制表符分隔）、`典型旅客账号.csv`。设置 FDI_TEST_DIR 可替换私有目录。以下命令调用实际模型并消耗配额，仅登录、查询和登出。
 
 ```powershell
 $env:FDI_TEST_PORT='18082'
 $env:FDI_CHAT_ONLY='1'
 python -X utf8 scripts/backend/verify_ai.py
 Remove-Item Env:FDI_CHAT_ONLY
+python -X utf8 scripts/backend/replay_agent.py all
 ```
 
-## 统一工具联调记录
-
-本地业务后端连接 MySQL 主从和 Qdrant，开启复制水位心跳。测试时关闭心跳导致水位过期，统计返回 503，恢复心跳后重新测试通过。没有放宽 60 秒水位检查。以下数字对应当前 2025 年 12 月样本。
-
-| 场景 | 结果 |
-| --- | --- |
-| 航班总量，三种问法共五次 | 均为 582304 班 |
-| 航线到达延误率等于、超过 100%，各两次 | 有效样本至少一班，分别为 38 条和 0 条 |
-| 三个产品合计 | 模拟保费 435680 元，赔款 315400 元，现金赔付比 72.39% |
-| 从目录查询到统计 | DeepSeek 依次查询目录、字段、索引说明、计划和聚合。当前只读账号查看视图计划返回 MySQL 1345，助手收到权限说明后继续查询，AA 共 79859 班，取消 393 班 |
-| 单日赔款峰值降序 | PLUS 19800、STD 6800、BASIC 2900 元，柱状图 |
-| 五名历史旅客各五问 | 25 次状态或金额核对一致，跨旅客访问五次均为 404，运控员访问两个未授权入口均为 403 |
-
-统计回归脚本使用上述 BTS 样本作为预期值。更换历史数据后需要重新通过明细校准。此次只复测相关用例，未重跑全部历史题库。未对普通模型自由生成的文字做逐数字校验。
+[题库](../../scripts/backend/agent_cases.json) 的 p、h、x、a、z、sum 可单独运行。输出按时间戳保存至私有目录。状态统计只说明调用结果，准确性另按 [验收记录](agent-evaluation.md) 核对。
