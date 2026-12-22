@@ -7,6 +7,8 @@
 
 ## 按验证目标查阅
 
+- [WSLC 本地双备份恢复、主从切换、死锁、分区归档及网关验收](local-recovery.md)
+
 - [投保高并发场景实测与优化](policy-concurrency.md)（32、64 路重试，含事务锁、优化前后 P95 和[逐轮原始数据](policy-replay.csv)）
 
 - [结算、理赔更正、跨快照对账与分析监控](reporting-reconciliation.md)（含主从慢日志及 2、5 并发读验证）
