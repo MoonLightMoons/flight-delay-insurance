@@ -7,6 +7,15 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatControllerTest {
+    @Test void historyOmitsMutableClaimFacts() {
+        var result=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                .put("source","CLAIM").put("answer","已赔付 200 元");
+        var summary=ChatController.memorySummary(result);
+        org.junit.jupiter.api.Assertions.assertFalse(summary.contains("200"));
+        org.junit.jupiter.api.Assertions.assertFalse(summary.contains("已赔付"));
+        org.junit.jupiter.api.Assertions.assertTrue(summary.contains("claim_record"));
+    }
+
     @Test void bindsConversationToActorAndPolicy() {
         var controller = new ChatController(null,null,null);
         var actor = new Actor("1",Actor.PASSENGER,"1","1");

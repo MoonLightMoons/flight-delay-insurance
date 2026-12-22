@@ -125,8 +125,19 @@ def history(people):
     assert cancellations, '样本需包含一份已赔付的取消保单'
 
 
+def casual_turn(api, topic, **scope):
+    events = api('ai/chat', dict(topic=topic, question='你好', **scope))
+    reply = events[-1]['result']
+    assert not any(e.get('tool') for e in events), topic
+    assert not reply.get('citations') and not reply.get('warnings'), topic
+    assert reply.get('mode', reply.get('status')) in ('DIRECT', 'SUCCESS'), topic
+    assert reply['answer'].strip() and '资料不足' not in reply['answer'], topic
+    print('通过普通对话', topic)
+
+
 def chat_regression(accounts):
     with login('admin', accounts['admin']) as api:
+        casual_turn(api, 'analytics')
         previous = None
         for question, expected in [
             ('2025年12月一共有多少班航班？不要分组，给出总数', 582304),
@@ -162,7 +173,8 @@ def chat_regression(accounts):
         items = api('insurance-products')['items']
         product = next(p for p in items if p['productCode'] == 'STD')
         previous = None
-        for question, amount in [('到达延误119分钟赔吗', 0), ('那2小时呢？', 200), ('为什么？', 200)]:
+        casual_turn(api, 'policy', productId=product['productId'])
+        for question, amount in [('你好，到达延误119分钟赔吗', 0), ('那2小时呢？', 200), ('为什么？', 200)]:
             body = dict(topic='policy', productId=product['productId'], question=question, previous=previous)
             events = api('ai/chat', body)
             reply = events[-1]['result']

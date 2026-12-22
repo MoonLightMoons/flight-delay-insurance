@@ -36,6 +36,13 @@ public class ChatController {
     public record Query(@NotBlank @Size(max=500) String question, @Size(max=16) String topic, @Size(max=20) String productId,
                         @Size(max=20) String policyId, @Size(max=20) String flightId, @Size(max=36) String previous) {}
     record Scope(Actor actor, String topic, String product, String policy, String flight) {}
+    static String memorySummary(JsonNode result) {
+        // 账户事实可能变化。保留对话主题，不把历史金额、到账和理赔结论当作当前证据。
+        if ("CLAIM".equals(result.path("source").asText()))
+            return "上轮已查本人保单理赔记录。后续涉及案件或入账须重新调用 claim_record。";
+        return result.path("answer").asText("");
+    }
+
     record Memory(Scope scope, long expires, List<String> turns) {}
     private final Map<String, Memory> conversations = new LinkedHashMap<>();
 
@@ -81,7 +88,7 @@ public class ChatController {
             String question = q.question().strip();
             JsonNode result = analysis ? analytics.converse(question, actor.admin(), history, send)
                     : policies.converse(actor,new PolicyInput.Question(question,q.productId(),q.policyId(),q.flightId()),history,send);
-            String summary = result.path("answer").asText("");
+            String summary = memorySummary(result);
             String turn = json.createArrayNode().add(question).add(summary.substring(0, Math.min(600,summary.length()))).toString();
             send.accept(Map.of("result", result, "previous", remember(scope, history, turn)));
         } catch (BusinessException failure) {

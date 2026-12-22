@@ -69,7 +69,7 @@ async function ask(question=input.value.trim()){
         </details>
         <p v-if="turn.error" class="error">{{turn.error}}</p>
         <template v-else-if="turn.reply">
-          <small v-if="turn.reply.mode">{{modes[turn.reply.mode]}}</small>
+          <small v-if="turn.reply.mode && modes[turn.reply.mode]">{{modes[turn.reply.mode]}}</small>
           <p v-if="turn.reply.context">{{turn.reply.context}}</p>
           <p>{{turn.reply.answer||turn.reply.clarification||turn.reply.message||'请查看下方统计结果'}}</p>
           <details v-for="c in turn.reply.citations" :key="c.id">

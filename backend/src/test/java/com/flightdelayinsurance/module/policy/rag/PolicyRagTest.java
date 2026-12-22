@@ -114,6 +114,17 @@ class PolicyRagTest {
         assertTrue(k.selected(ids.add("unknown")).isEmpty());
     }
 
+    @Test void plainRepliesNeedNoToolOrLabel() {
+        var agent=session(input(PRODUCT,"测试"));
+        var result=agent.run(List.of(),messages->{
+            var reply=PolicyRagUtil.JSON.createObjectNode();
+            reply.putArray("choices").addObject().putObject("message").put("content","很高兴见到你！");
+            return reply;
+        });
+        assertEquals("很高兴见到你！",result.path("answer").asText());
+        assertTrue(result.path("citations").isEmpty());
+    }
+
     @Test void modelSelectsToolAndCannotChangePayoutOrSeeIdentifiers() {
         var in=input(PRODUCT,"是否触发保障").put("passengerId","private-id");
         var agent=session(in);
@@ -127,7 +138,7 @@ class PolicyRagTest {
                 fn.put("name","calculate_payout").put("arguments",PolicyRagUtil.JSON.createObjectNode().put("event","ARRIVAL").put("hours","2").toString());
             } else {
                 assertEquals("tool",messages.getLast().path("role").asText());
-                msg.put("content",PolicyRagUtil.JSON.createObjectNode().put("mode","TRIAL").put("answer","999元").toString());
+                msg.put("content",PolicyRagUtil.JSON.createObjectNode().put("answer","999元").toString());
             }
             return result;
         });
@@ -136,11 +147,24 @@ class PolicyRagTest {
         assertEquals("200.00",reply.at("/trial/payoutAmount").asText());
     }
 
+    @Test void unsupportedAmountGetsOneChanceToRepair() {
+        var agent=session(input(PRODUCT,"测试"));
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var answer=agent.run(List.of(),messages->{
+            var result=PolicyRagUtil.JSON.createObjectNode();
+            result.putArray("choices").addObject().putObject("message").put("content",
+                    calls.incrementAndGet()==1?"已到账200元":"请先选择要核对的保单。");
+            return result;
+        });
+        assertEquals(2,calls.get());
+        assertEquals("请先选择要核对的保单。",answer.path("answer").asText());
+    }
+
     @Test void noToolCannotInventReferences() {
         var agent=session(input(PRODUCT,"测试"));
         var answer=agent.run(List.of(),messages->{
             var result=PolicyRagUtil.JSON.createObjectNode();
-            var content=PolicyRagUtil.JSON.createObjectNode().put("mode","REFERENCE").put("answer","免保费");
+            var content=PolicyRagUtil.JSON.createObjectNode().put("answer","免保费");
             content.putArray("citations").add(TERMS.id());
             result.putArray("choices").addObject().putObject("message").put("content",content.toString());
             return result;

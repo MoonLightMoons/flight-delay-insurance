@@ -157,11 +157,11 @@ class AnalyticsAgentTest {
 
     @Test
     void replyParserAcceptsFencesAndPlainText() {
-        ObjectNode parsed = AnalyticsAgentService.parseReply(
+        ObjectNode parsed = com.flightdelayinsurance.module.ai.AgentReply.parse(
                 "```json\n{\"status\":\"NEED_CLARIFICATION\",\"answer\":\"请补充区间\"}\n```", JSON);
         assertEquals("NEED_CLARIFICATION", parsed.path("status").asText());
-        ObjectNode plain = AnalyticsAgentService.parseReply("没有可用数据", JSON);
-        assertEquals("SUCCESS", plain.path("status").asText());
+        ObjectNode plain = com.flightdelayinsurance.module.ai.AgentReply.parse("没有可用数据", JSON);
+        assertFalse(plain.has("status"));
         assertEquals("没有可用数据", plain.path("answer").asText());
     }
 

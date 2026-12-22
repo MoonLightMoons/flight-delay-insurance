@@ -264,7 +264,7 @@ async function ask(){
           <div aria-live="polite">
             <p v-if="asking">正在查阅条款…</p>
             <div v-if="reply" class="reply">
-              <small>{{ mode[reply.mode] }}</small>
+              <small v-if="mode[reply.mode]">{{ mode[reply.mode] }}</small>
               <p v-if="reply.context" class="facts">{{ reply.context }}</p>
               <p>{{ reply.answer }}</p>
               <small v-if="reply.citations.length">引用依据 · {{ reply.citations.length }} 条</small>

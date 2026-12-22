@@ -30,7 +30,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
+import com.flightdelayinsurance.module.ai.AgentReply;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -44,7 +44,6 @@ import java.util.concurrent.Semaphore;
 @Profile("business")
 public class AnalyticsAgentService {
     private static final Logger LOG = LoggerFactory.getLogger(AnalyticsAgentService.class);
-    private static final Set<String> STATUS = Set.of("SUCCESS", "NEED_CLARIFICATION");
     /** 工具失败分类：参数不明确与查询服务异常需要给用户完全不同的处置建议。 */
     private static final String AMBIGUOUS = "AMBIGUOUS";
     private static final String SERVICE = "SERVICE";
@@ -208,17 +207,21 @@ public class AnalyticsAgentService {
         List<Map<String, Object>> usable = collected.stream().filter(AgentFacts::hasRows).toList();
         var parsed=parseReply(content);
         var references=knowledge==null?json.createArrayNode():knowledge.citations(parsed.path("citations"));
-        if (usable.isEmpty() && !references.isEmpty() && "SUCCESS".equals(parsed.path("status").asText())) {
+        if (usable.isEmpty() && !references.isEmpty()) {
             var bodies=new ArrayList<String>();
             references.forEach(row->bodies.add(row.path("body").asText()));
             var out=noResultReply("SUCCESS",String.join("\n",bodies),calls,start);
             out.remove("clarification"); out.putArray("warnings"); out.set("citations",references);
             return out;
         }
-        if (usable.isEmpty() && collected.isEmpty() && failures.isEmpty() && "NEED_CLARIFICATION".equals(parsed.path("status").asText())) {
-            var clarify=parsed.path("clarification").asText("");
-            if (!clarify.isBlank() && clarify.length()<=250)
-                return noResultReply("NEED_CLARIFICATION",clarify,calls,start);
+        if (calls.isEmpty()) {
+            String text=AgentReply.direct(parsed);
+            if (!text.isBlank()) {
+                var out=noResultReply("SUCCESS",text,calls,start);
+                out.remove("clarification");
+                out.putArray("warnings");
+                return out;
+            }
         }
         if (usable.isEmpty() && collected.isEmpty() && !metadata.isEmpty() && failures.isEmpty()) {
             String answer = !warnings.isEmpty() ? String.join(" ",warnings) : parseReply(content).path("answer").asText("");
@@ -237,25 +240,18 @@ public class AnalyticsAgentService {
         }
 
         ObjectNode reply = parseReply(content);
-        String status = reply.path("status").asText("SUCCESS").toUpperCase(Locale.ROOT);
-        if (!STATUS.contains(status)) status = "SUCCESS";
+        String status = "SUCCESS";
         String answer = reply.path("answer").asText("").strip();
-        String clarification = reply.path("clarification").asText("").strip();
         Map<String, Object> last = results.getLast();
-        if ("NEED_CLARIFICATION".equals(status)) {
-            if (clarification.isEmpty()) clarification = answer.isEmpty() ? "请补充统计区间、统计对象或指标。" : answer;
-            answer = clarification;
-        } else {
-            if (!AgentFacts.amountsSupported(answer,results,references)) {
-                answer="金额未通过核验，请查看下方统计明细及已核验条款。";
-                warnings.add("模型金额与证据不一致");
-            }
-            if (reply.path("citations").size()>0 && references.isEmpty()) {
-                answer="无法核验条款引用，请以本次查询明细为准。";
-                warnings.add("引用不属于当前检索结果");
-            }
-            if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
+        if (!AgentFacts.amountsSupported(answer,results,references)) {
+            answer="金额未通过核验，请查看下方统计明细及已核验条款。";
+            warnings.add("模型金额与证据不一致");
         }
+        if (reply.path("citations").size()>0 && references.isEmpty()) {
+            answer="无法核验条款引用，请以本次查询明细为准。";
+            warnings.add("引用不属于当前检索结果");
+        }
+        if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
         if (results.stream().anyMatch(row -> "SIMULATED".equals(row.get("dataSource"))))
             answer = cashDisclosure(answer, ReportSql.CASH);
@@ -266,7 +262,6 @@ public class AnalyticsAgentService {
         out.put("status", status);
         out.put("answer", answer);
         out.set("citations",references);
-        if (!clarification.isEmpty()) out.put("clarification", clarification);
         out.put("model", settings.model());
         ArrayNode callNodes = out.putArray("toolCalls");
         for (Map<String, Object> call : calls) callNodes.add(json.valueToTree(call));
@@ -427,23 +422,23 @@ public class AnalyticsAgentService {
 
     private String systemPrompt() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
-        return "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
+        return AgentReply.CONVERSATION + "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
                 + "通过 execute_sql 在数据库内完成精确计算、总量、分组后计数和比例；专用工具适合常规报表。字段来自实际结果，按需提供 categoryKey 与 valueKey。"
                 + "机场三字码请在航线日视图用 origin_code 和 destination_code 筛选，不得猜测机场或航司编号。不提供个人账户及余额查询，不可用保险条款代答，超出能力需澄清。问及保险条款时使用 search_knowledge，可与统计工具组合，最终 JSON 附 citations 数组，仅使用工具返回的相关 id。"
                 + "规则：\n"
-                + "1. 只能依据工具返回的数据作答：可以引用工具返回的真实数值、比例与派生比较，"
+                + "1. 统计结论只能依据工具返回的数据：可以引用工具返回的真实数值、比例与派生比较，"
                 + "但禁止编造、改写或替换为工具结果中不存在的数字，也不得把不同分组或不同指标的数值互换。\n"
                 + "2. 可以基于工具结果做合理推导与解释，但不得给出无依据的因果归因；"
                 + "归因结论必须有对应工具的归因数据支撑。\n"
                 + "3. 根据返回结果继续查询，避免重复；遇到截断要注明范围；日期区间、统计对象或口径不明确时，"
-                + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
+                + "直接说明需要补充什么。\n"
                 + "4. 历史航班覆盖 [2024-01-01,2026-01-01)，包括 2025-12-31，dateTo 不含当天，今天是 " + today
                 + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。\n"
                 + "5. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要提示低样本。\n"
                 + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
-                + "7. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"基于工具数据的中文分析\","
-                + "\"clarification\":null 或待补充信息,\"chartType\":\"BAR|LINE|PIE|TABLE\","
-                + "\"citations\":[\"仅已引用的条款id\"],\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
+                + "7. 使用工具后用 JSON 返回结果：{\"answer\":\"基于工具数据的中文分析\","
+                + "\"chartType\":\"BAR|LINE|PIE|TABLE\","
+                + "\"citations\":[],\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
     }
 
     private ObjectNode message(String role, String content) {
@@ -478,28 +473,8 @@ public class AnalyticsAgentService {
         return List.of();
     }
 
-    /** 兼容模型直接输出 JSON、带代码块或纯文本三种情况。 */
-    static ObjectNode parseReply(String content, ObjectMapper json) {
-        if (content == null || content.isBlank()) return json.createObjectNode();
-        String text = content.strip();
-        int start = text.indexOf('{');
-        int end = text.lastIndexOf('}');
-        if (start >= 0 && end > start) {
-            try {
-                JsonNode node = json.readTree(text.substring(start, end + 1));
-                if (node != null && node.isObject()) return (ObjectNode) node;
-            } catch (IOException ignored) {
-                // 非 JSON 时按纯文本结论处理
-            }
-        }
-        ObjectNode out = json.createObjectNode();
-        out.put("status", "SUCCESS");
-        out.put("answer", text);
-        return out;
-    }
-
     private ObjectNode parseReply(String content) {
-        return parseReply(content, json);
+        return AgentReply.parse(content, json);
     }
 
     /** 不依赖模型的确定性摘要：区间、行数与首行指标，用于服务端事实为空时兜底展示。 */

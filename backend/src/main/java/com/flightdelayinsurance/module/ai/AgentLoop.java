@@ -33,13 +33,27 @@ public final class AgentLoop {
             Function<List<ObjectNode>, JsonNode> model, Function<JsonNode, String> dispatch) {
         long start = System.nanoTime();
         var cache = new HashMap<List<String>, String>();
+        boolean retried=false;
         int remaining = 96_000;
         while (System.nanoTime() - start < Duration.ofSeconds(45).toNanos()) {
             var reply = model.apply(history).path("choices").path(0).path("message");
             if (!(reply instanceof ObjectNode message))
                 throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "模型返回格式无效");
             var batch = reply.path("tool_calls");
-            if (!batch.isArray() || batch.isEmpty()) return reply.path("content").asText("");
+            if (!batch.isArray() || batch.isEmpty()) {
+                String content=reply.path("content").asText("");
+                if (cache.isEmpty() && !retried && !content.isBlank() && AgentReply.needsEvidence(content)) {
+                    retried=true;
+                    var reminder=message.objectNode().put("role","system").put("content",
+                            "刚才回复含未核验内容。若需要事实请先调用工具，否则只用简短纯文字直接回答，不要数字、序号、日期或引用。");
+                    remaining-=message.toString().length()+reminder.toString().length();
+                    if (remaining<=0) return null;
+                    history.add(message);
+                    history.add(reminder);
+                    continue;
+                }
+                return content;
+            }
             history.add(message);
             int before = cache.size();
             remaining -= message.toString().length();

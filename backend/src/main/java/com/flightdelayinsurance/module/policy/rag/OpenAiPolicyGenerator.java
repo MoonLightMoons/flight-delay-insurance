@@ -15,6 +15,9 @@ final class OpenAiPolicyGenerator {
                 .put("temperature",0).put("max_tokens",1024);
         if ("api.deepseek.com".equalsIgnoreCase(URI.create(chat.base()).getHost()))
             payload.putObject("thinking").put("type","disabled");
+        if (messages.stream().anyMatch(m -> m.path("tool_calls").valueStream()
+                .anyMatch(call -> "search_knowledge".equals(call.at("/function/name").asText()))))
+            payload.putObject("response_format").put("type","json_object");
         payload.set("messages",PolicyRagUtil.JSON.valueToTree(messages));
         payload.set("tools",tools);
         return call(chat,payload,cfg.chatTimeoutMs());
@@ -31,6 +34,8 @@ final class OpenAiPolicyGenerator {
             } catch (PolicyRagException e) {
                 last = e;
                 boolean retry = e.status() == null || e.status() == 429 || e.status() >= 500;
+                if (attempt==0 && Integer.valueOf(400).equals(e.status()) && body.remove("response_format")!=null)
+                    continue;
                 if (!retry) throw e;
                 if (attempt == 0) {
                     try {
