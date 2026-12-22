@@ -4,7 +4,8 @@ import type { AgentReply } from './business'
 
 export type ChatReply = AgentReply & {
   mode?: string
-  context?: string
+  claimRecord?: string
+  trials?: { arrivalDelayMinutes:number; direction:string; payoutAmount:string }[]
   citations?: { id:string; title:string; article:string; body:string; url?:string; kind:string }[]
 }
 type Packet = {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, nextTick, onBeforeUnmount } from 'vue'
 import { converse, type ChatReply } from '../api/chat'
+import MarkdownIt from 'markdown-it'
 import { ApiError } from '../api/http'
 
 const props=defineProps<{topic:'analytics'|'policy'; source?:object; prompts:string[]}>()
@@ -13,7 +14,9 @@ const names:Record<string,string>={
   get_on_time_rates:'准点率',get_settlement_ratios:'结算赔付比',get_route_delay_rates:'航线延误率',
   get_delay_causes:'延误归因',get_severe_weather_routes:'天气影响'
 }
-const modes:Record<string,string>={RULE_TRIAL:'规则试算',POLICY_RECORD:'保单记录',CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充信息'}
+// 仅渲染文本格式，外链由审核资料区单独提供。
+const markdown = new MarkdownIt({html:false,linkify:false,breaks:true})
+  .disable(['image','link','autolink'])
 function bottom(){nextTick(()=>{if(box.value)box.value.scrollTop=box.value.scrollHeight})}
 function reset(){
   controller?.abort(); controller=undefined; previous=undefined; busy.value=false
@@ -33,6 +36,7 @@ async function ask(question=input.value.trim()){
       if(event.phase)phase.value=event.phase
       if(event.delta)turn.draft+=event.delta
       if(event.tool){
+        turn.draft=''
         const args=event.parameters
         const range=args?.dateFrom&&args.dateTo?' · '+args.dateFrom+' 至 '+args.dateTo+'（不含）':''
         const metric=args?.aggregate?' · '+args.aggregate+'('+args.metric+')':''
@@ -69,17 +73,27 @@ async function ask(question=input.value.trim()){
         </details>
         <p v-if="turn.error" class="error">{{turn.error}}</p>
         <template v-else-if="turn.reply">
-          <small v-if="turn.reply.mode && modes[turn.reply.mode]">{{modes[turn.reply.mode]}}</small>
-          <p v-if="turn.reply.context">{{turn.reply.context}}</p>
-          <p>{{turn.reply.answer||turn.reply.clarification||turn.reply.message||'请查看下方统计结果'}}</p>
-          <details v-for="c in turn.reply.citations" :key="c.id">
-            <summary>{{c.title}} · {{c.article}}</summary>{{c.body}}
-            <a v-if="c.kind==='PUBLIC'&&c.url?.startsWith('https://')" :href="c.url" target="_blank" rel="noopener">原文 ↗</a>
+          <div class="prose" v-html="markdown.render(turn.reply.answer || turn.reply.message || '本次没有返回正文')"></div>
+          <aside v-if="turn.reply.claimRecord" class="proof"><strong>本人理赔记录</strong>{{turn.reply.claimRecord}}</aside>
+          <aside v-if="turn.reply.trials?.length" class="proof">
+            <strong>规则试算 · {{turn.reply.trials.length}} 项</strong>
+            <div v-for="(trial,index) in turn.reply.trials" :key="index">
+              到达延误 {{trial.arrivalDelayMinutes}} 分钟 · {{trial.direction==='PAY'?'预计赔付 '+trial.payoutAmount+' 元':'未达到赔付门槛'}}
+            </div>
+          </aside>
+          <details v-if="turn.reply.citations?.length" class="sources">
+            <summary>相关资料 · {{turn.reply.citations.length}} 条</summary>
+            <details v-for="c in turn.reply.citations" :key="c.id">
+              <summary>{{c.title}} · {{c.article}}</summary>{{c.body}}
+              <a v-if="c.kind==='PUBLIC'&&c.url?.startsWith('https://')" :href="c.url" target="_blank" rel="noopener noreferrer">原文 ↗</a>
+            </details>
           </details>
         </template>
-        <p v-else>{{turn.draft||phase+'…'}}</p>
+        <div v-else-if="turn.draft" class="prose" v-html="markdown.render(turn.draft)"></div>
+        <p v-else>{{phase}}…</p>
       </article>
     </div>
+    <small v-if="turns.length && topic==='policy'">AI 回答仅供参考，保障与赔付以保单及实际理赔记录为准。</small>
     <form @submit.prevent="ask()">
       <textarea v-model="input" :aria-label="topic==='analytics'?'输入统计问题':'条款问题'" rows="2"
         :maxlength="topic==='analytics'?500:160" :disabled="busy" :placeholder="turns.length?'继续追问…':'输入问题，按 Enter 发送'"
@@ -103,4 +117,17 @@ details,small{color:#506780;font-size:13px}summary{cursor:pointer}
 form{margin-top:12px;border:1px solid #c6d6e5;border-radius:12px;padding:8px;background:white}
 textarea{min-width:110px;flex:1;border:0;font:inherit;resize:vertical;color:inherit;padding:4px;background:transparent}
 .send,.send:hover{background:#195ba1;color:white;border:0}.error{color:#ac3030}
+.prose{overflow-x:auto;line-height:1.75;margin:8px 0 12px}
+.prose :deep(p),.prose :deep(ul),.prose :deep(ol){margin:.45em 0}
+.prose :deep(ul),.prose :deep(ol){padding-left:1.5em}
+.prose :deep(:is(h1,h2,h3,h4,h5,h6)){font-size:1.05em;margin:.8em 0 .3em}
+.prose :deep(table){width:100%;border-collapse:collapse;font-size:13px}
+.prose :deep(th),.prose :deep(td){padding:6px 9px;border:1px solid #dbe4ef;text-align:left}
+.prose :deep(th){background:#f1f6fc}
+.prose :deep(pre){overflow:auto;padding:10px;background:#f1f6fc}
+.proof{padding:9px 12px;background:#eff7f5;border-left:3px solid #368879;margin:8px 0}
+.proof strong{display:block;color:#205f57}
+.sources{margin:8px 0 14px}.sources details{padding:4px 0 4px 12px}
+form:focus-within{border-color:#3778b9;box-shadow:0 0 0 2px #3778b920}
+textarea:focus{outline:none;box-shadow:none}
 </style>
