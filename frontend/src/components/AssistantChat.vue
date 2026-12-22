@@ -2,6 +2,7 @@
 import { ref, nextTick, onBeforeUnmount } from 'vue'
 import { converse, type ChatReply } from '../api/chat'
 import MarkdownIt from 'markdown-it'
+import AppIcon from './AppIcon.vue'
 import { ApiError } from '../api/http'
 
 const props=defineProps<{topic:'analytics'|'policy'; source?:object; prompts:string[]}>()
@@ -17,6 +18,8 @@ const names:Record<string,string>={
 // 仅渲染文本格式，外链由审核资料区单独提供。
 const markdown = new MarkdownIt({html:false,linkify:false,breaks:true})
   .disable(['image','link','autolink'])
+markdown.renderer.rules.table_open=()=>'<div class="table-wrap"><table>'
+markdown.renderer.rules.table_close=()=>'</table></div>'
 function bottom(){nextTick(()=>{if(box.value)box.value.scrollTop=box.value.scrollHeight})}
 function reset(){
   controller?.abort(); controller=undefined; previous=undefined; busy.value=false
@@ -57,25 +60,25 @@ async function ask(question=input.value.trim()){
 
 <template>
   <div class="assistant">
-    <div class="actions">
+    <div class="button-row chat-actions muted">
       <span>{{ turns.length?'可继续追问 · 最近 6 轮':'试试这样问' }}</span>
-      <button v-if="turns.length" type="button" @click="reset">新对话</button>
+      <button v-if="turns.length" type="button" class="button small-button" @click="reset">新对话</button>
     </div>
-    <div v-if="!turns.length" class="suggestions">
-      <button type="button" v-for="q in prompts" :key="q" @click="ask(q)">{{q}}</button>
+    <div v-if="!turns.length" class="button-row suggestions">
+      <button type="button" class="button small-button" v-for="q in prompts" :key="q" @click="ask(q)">{{q}}</button>
     </div>
     <div ref="box" class="thread" role="log">
       <article v-for="(turn,i) in turns" :key="i">
-        <p class="question">{{turn.question}}</p>
+        <p class="question tone-purple">{{turn.question}}</p>
         <details v-if="turn.steps.length" :open="!turn.reply">
           <summary>执行记录 · {{turn.steps.length}}</summary>
           <div v-for="(step,j) in turn.steps" :key="j">{{step}}</div>
         </details>
-        <p v-if="turn.error" class="error">{{turn.error}}</p>
+        <p v-if="turn.error" class="callout tone-pink">{{turn.error}}</p>
         <template v-else-if="turn.reply">
           <div class="prose" v-html="markdown.render(turn.reply.answer || turn.reply.message || '本次没有返回正文')"></div>
-          <aside v-if="turn.reply.claimRecord" class="proof"><strong>本人理赔记录</strong>{{turn.reply.claimRecord}}</aside>
-          <aside v-if="turn.reply.trials?.length" class="proof">
+          <aside v-if="turn.reply.claimRecord" class="callout tone-green proof"><strong>本人理赔记录</strong>{{turn.reply.claimRecord}}</aside>
+          <aside v-if="turn.reply.trials?.length" class="callout tone-green proof">
             <strong>规则试算 · {{turn.reply.trials.length}} 项</strong>
             <div v-for="(trial,index) in turn.reply.trials" :key="index">
               到达延误 {{trial.arrivalDelayMinutes}} 分钟 · {{trial.direction==='PAY'?'预计赔付 '+trial.payoutAmount+' 元':'未达到赔付门槛'}}
@@ -93,41 +96,43 @@ async function ask(question=input.value.trim()){
         <p v-else>{{phase}}…</p>
       </article>
     </div>
-    <small v-if="turns.length && topic==='policy'">AI 回答仅供参考，保障与赔付以保单及实际理赔记录为准。</small>
-    <form @submit.prevent="ask()">
+    <small class="muted" v-if="turns.length && topic==='policy'">AI 回答仅供参考，保障与赔付以保单及实际理赔记录为准。</small>
+    <form class="composer" @submit.prevent="ask()">
       <textarea v-model="input" :aria-label="topic==='analytics'?'输入统计问题':'条款问题'" rows="2"
         :maxlength="topic==='analytics'?500:160" :disabled="busy" :placeholder="turns.length?'继续追问…':'输入问题，按 Enter 发送'"
         @keydown.enter.exact="e=>{if(!e.isComposing){e.preventDefault();ask()}}"/>
-      <button type="button" v-if="busy" @click="controller?.abort()">停止</button>
-      <button v-else class="send" :disabled="!input.trim()">{{topic==='analytics'?'提交分析':'提问'}}</button>
+      <button type="button" class="button danger-button" v-if="busy" @click="controller?.abort()">停止</button>
+      <button v-else class="button primary-button" :disabled="!input.trim()"><AppIcon v-if="topic==='analytics'" name="spark" :size="18"/>{{topic==='analytics'?'提交分析':'提问'}}</button>
     </form>
   </div>
 </template>
 
 <style scoped>
-.assistant{font-size:14px;line-height:1.65;min-width:0;margin:12px 0;color:#243b55}
-.actions,.suggestions,form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.actions{justify-content:space-between;color:#52687f;font-size:12px;margin-bottom:8px}
-button{cursor:pointer;background:white;border:1px solid #cadaeb;color:#24547c;border-radius:9px;padding:6px 10px;font:inherit}
-button:hover{background:#edf6ff}button:disabled{opacity:.5;cursor:default}
-.thread{max-height:390px;overflow:auto;overflow-wrap:anywhere}
-p{white-space:pre-wrap;margin:6px 0 10px}
-.question{background:#e7f2ff;padding:8px 12px;width:fit-content;max-width:90%;margin-left:auto;border-radius:13px 13px 3px 13px}
-details,small{color:#506780;font-size:13px}summary{cursor:pointer}
-form{margin-top:12px;border:1px solid #c6d6e5;border-radius:12px;padding:8px;background:white}
-textarea{min-width:110px;flex:1;border:0;font:inherit;resize:vertical;color:inherit;padding:4px;background:transparent}
-.send,.send:hover{background:#195ba1;color:white;border:0}.error{color:#ac3030}
-.prose{overflow-x:auto;line-height:1.75;margin:8px 0 12px}
+.assistant{min-width:0;margin-top:14px;font-size:14px;line-height:1.65;container-type:inline-size}
+.chat-actions{justify-content:space-between;margin-bottom:10px}
+.suggestions .button{white-space:normal;text-align:left;max-width:100%}
+.composer{display:flex;align-items:flex-end;gap:12px;margin-top:16px}
+.composer textarea{flex:1;line-height:1.6}
+.composer .button{flex:none}
+.thread{max-height:clamp(340px,52vh,620px);overflow:auto;overflow-wrap:anywhere}
+article{padding:5px 6px 6px}
+article+article{border-top:1px dashed var(--ink);padding-top:16px}
+.question{border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);padding:8px 12px;width:fit-content;max-width:90%;margin:0 0 12px auto;white-space:pre-wrap}
+details{font-size:13px}
+summary{cursor:pointer;font-weight:700}
+.sources{border-top:1px dashed var(--ink);padding-top:8px;margin:12px 0 6px}
+.sources details{padding:4px 0 4px 12px}
+.sources a{text-decoration:underline;margin-left:6px}
+.proof strong{display:block}
+.prose{line-height:1.75;margin:8px 0 12px}
 .prose :deep(p),.prose :deep(ul),.prose :deep(ol){margin:.45em 0}
 .prose :deep(ul),.prose :deep(ol){padding-left:1.5em}
 .prose :deep(:is(h1,h2,h3,h4,h5,h6)){font-size:1.05em;margin:.8em 0 .3em}
-.prose :deep(table){width:100%;border-collapse:collapse;font-size:13px}
-.prose :deep(th),.prose :deep(td){padding:6px 9px;border:1px solid #dbe4ef;text-align:left}
-.prose :deep(th){background:#f1f6fc}
-.prose :deep(pre){overflow:auto;padding:10px;background:#f1f6fc}
-.proof{padding:9px 12px;background:#eff7f5;border-left:3px solid #368879;margin:8px 0}
-.proof strong{display:block;color:#205f57}
-.sources{margin:8px 0 14px}.sources details{padding:4px 0 4px 12px}
-form:focus-within{border-color:#3778b9;box-shadow:0 0 0 2px #3778b920}
-textarea:focus{outline:none;box-shadow:none}
+.prose :deep(.table-wrap){margin:12px 0}
+.prose :deep(pre){overflow:auto;border:2px solid var(--ink);padding:10px;background:var(--paper)}
+.prose :deep(code){font-family:var(--mono)}
+@container (max-width:420px){
+  .composer{flex-direction:column;align-items:stretch}
+  .composer textarea{flex:auto}
+}
 </style>
