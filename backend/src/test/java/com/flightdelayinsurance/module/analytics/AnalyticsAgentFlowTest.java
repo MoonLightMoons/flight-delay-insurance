@@ -127,11 +127,11 @@ class AnalyticsAgentFlowTest {
         String sql = "SELECT product_code, MAX(payout_amount) FROM v_analytics_settlement_product_daily "
                 + "WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01' GROUP BY product_code";
         var query = AnalystSql.parse(JSON.createObjectNode().put("sql", sql));
-        assertEquals("MAX", query.parameters().get("aggregate"));
+        assertTrue(query.plan().sql().contains("max("));
         assertEquals("2025-12-01", query.plan().params().getFirst());
-        assertTrue(query.plan().sql().contains("settled_on>=?"));
+        assertTrue(query.plan().sql().contains("`settled_on` >= ?"));
         for (var invalid : java.util.List.of(sql + ";", sql.replace("2025-12", "2025-13"),
-                sql.replace("product_code", "other"), sql.replace("MAX", "COUNT")))
+                sql.replace("product_code", "other"), sql.replace("MAX", "UNKNOWN")))
             assertThrows(BusinessException.class, () -> AnalystSql.parse(JSON.createObjectNode().put("sql", invalid)));
     }
 

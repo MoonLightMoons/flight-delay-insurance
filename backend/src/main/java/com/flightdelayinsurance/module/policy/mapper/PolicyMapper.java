@@ -33,7 +33,8 @@ public interface PolicyMapper {
     Map<String,Object> questionProduct(long id);
 
     @Select("""
-        SELECT s.status AS flightStatus, s.arrival_delay_minutes AS arrivalDelayMinutes,
+        SELECT i.origin_airport_id AS origin,i.destination_airport_id AS destination,
+            s.status AS flightStatus, s.arrival_delay_minutes AS arrivalDelayMinutes,
             DATE_FORMAT(i.scheduled_departure_local,'%Y-%m-%dT%H:%i:%s.%f') AS departureLocal,
             a.time_zone AS timeZone,
             DATE_FORMAT(COALESCE((SELECT h.occurred_at FROM flight_operation_log h

@@ -14,6 +14,21 @@ import java.util.function.Function;
 public final class AgentLoop {
     private AgentLoop() {}
 
+    /** 保留真实的消息角色，历史只用于理解指代，不携带数据库标识和工具凭据。 */
+    public static void appendTurns(List<ObjectNode> messages,List<String> turns) {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        for (String turn:turns) {
+            try {
+                JsonNode pair=mapper.readTree(turn);
+                if (!pair.isArray() || pair.size()!=2) continue;
+                messages.add(messages.getFirst().objectNode().put("role","user").put("content",pair.get(0).asText()));
+                messages.add(messages.getFirst().objectNode().put("role","assistant").put("content",pair.get(1).asText()));
+            } catch (java.io.IOException ignored) {
+                // 不能解析的历史轮次不进入模型。
+            }
+        }
+    }
+
     public static String run(List<ObjectNode> history, int maxCalls,
             Function<List<ObjectNode>, JsonNode> model, Function<JsonNode, String> dispatch) {
         long start = System.nanoTime();

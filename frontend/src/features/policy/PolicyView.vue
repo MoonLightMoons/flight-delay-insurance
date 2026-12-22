@@ -256,7 +256,7 @@ async function ask(){
           <small v-if="previewQa">标准版 v1.0 · 课程示例 · {{ flight?.flightNo }} 模拟航班</small>
           <small v-else-if="terms">{{ activeTab==='我的保单'?'保单 #'+detail?.policyId+' 快照':'当前方案' }} · {{ terms.productName }} v{{ terms.termsVersion }}</small>
           <AssistantChat v-if="isBusiness" topic="policy" :key="activeTab+JSON.stringify(chatSource)" :source="chatSource"
-            :prompts="['三种保险有什么区别？','到达延误2小时赔吗','取消和延误能叠加吗','最晚什么时候能投保']"/>
+            :prompts="[...(flight||detail?['结合这条航线的历史风险和保障条款，如何选择保险？']:[]),'三种保险有什么区别？','到达延误2小时赔吗','取消和延误能叠加吗','最晚什么时候能投保']"/>
           <template v-else>
           <div class="chips"><button v-for="q in example" :key="q" @click="input=q;ask()" :disabled="asking">{{ q }}</button></div>
           <form @submit.prevent="ask"><input aria-label="条款问题" v-model="input" placeholder="输入条款问题" maxlength="160" :disabled="asking" @input="reply=undefined;turn++"/>

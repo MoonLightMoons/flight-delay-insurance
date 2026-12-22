@@ -57,17 +57,6 @@ public class ChatController {
         return id;
     }
 
-    static String resolve(String question, List<String> history) {
-        if (history.isEmpty()) return question;
-        String last = history.getLast();
-        if (asksForBasis(question)) return last;
-        return com.flightdelayinsurance.module.policy.rag.ArrivalDelay.followUp(last, question);
-    }
-
-    private static boolean asksForBasis(String question) {
-        return question.matches("(?:那|那么)?(?:为什么|依据是什么|具体呢|详细说说|为什么不赔|为什么赔)[？?]?");
-    }
-
     @PostMapping(value="/api/ai/chat", produces="text/event-stream")
     public void chat(@RequestAttribute Actor actor, @Valid @RequestBody Query q, HttpServletResponse response)
             throws IOException {
@@ -90,31 +79,10 @@ public class ChatController {
         try {
             send.accept(Map.of("phase", analysis ? "正在分析问题" : "正在核验产品与保单"));
             String question = q.question().strip();
-            JsonNode result;
-            String turn;
-            if (analysis) {
-                result = analytics.converse(question, actor.admin(), history, send);
-                String summary = result.path("answer").asText("");
-                turn = question + "\n回答摘要：" + summary.substring(0, Math.min(600, summary.length()));
-            } else {
-                turn = resolve(question, history);
-                send.accept(Map.of("phase", "正在查阅条款与核对赔付条件"));
-                result = json.valueToTree(policies.ask(actor,
-                        new PolicyInput.Question(turn, q.productId(), q.policyId(), q.flightId())).data());
-                if (!history.isEmpty() && asksForBasis(question) && result instanceof com.fasterxml.jackson.databind.node.ObjectNode answer) {
-                    var text = new StringBuilder(result.path("answer").asText());
-                    for (var citation : result.path("citations")) {
-                        var body = citation.path("body").asText();
-                        if (!body.isBlank() && text.indexOf(body) < 0)
-                            text.append("\n").append(citation.path("article").asText()).append("　").append(body);
-                    }
-                    answer.put("answer", text.toString());
-                }
-                send.accept(Map.of("tool", result.has("trial") ? "calculate_payout"
-                        : "CLAIM".equals(result.path("source").asText()) ? "claim_record"
-                        : "POLICY_RECORD".equals(result.path("mode").asText()) ? "policy_record" : "policy_answer",
-                        "citations", result.path("citations").size(), "ms", (System.nanoTime()-start)/1_000_000));
-            }
+            JsonNode result = analysis ? analytics.converse(question, actor.admin(), history, send)
+                    : policies.converse(actor,new PolicyInput.Question(question,q.productId(),q.policyId(),q.flightId()),history,send);
+            String summary = result.path("answer").asText("");
+            String turn = json.createArrayNode().add(question).add(summary.substring(0, Math.min(600,summary.length()))).toString();
             send.accept(Map.of("result", result, "previous", remember(scope, history, turn)));
         } catch (BusinessException failure) {
             send.accept(Map.of("error", failure.getMessage(), "status", failure.getStatus().value()));

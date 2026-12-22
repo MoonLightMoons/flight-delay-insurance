@@ -24,21 +24,44 @@ class AnalystSqlTest {
         var plan=parse(BASE.replace("SUM(total)","bts_carrier_code, SUM(total) AS n, SUM(cancelled)")
                 +" AND bts_carrier_code='AA' GROUP BY bts_carrier_code ORDER BY n DESC LIMIT 3").plan();
         assertEquals(List.of("2025-12-01","2026-01-01","AA",4),plan.params());
-        assertTrue(plan.sql().contains("ORDER BY sum_total DESC"));
-        for (String invalid:List.of(BASE+";",BASE+" LIMIT 101",BASE+" GROUP BY flight_date",
+        assertTrue(plan.sql().contains("ORDER BY `n` desc"));
+        for (String invalid:List.of(BASE+";",BASE+" LIMIT 101",BASE+" GROUP BY other",
                 BASE.replace("total","unknown"),BASE.replace("v_analytics_rollup","insurance_claim"),
-                BASE.replace("2025-12-01","2026-01-02"),BASE+" ORDER BY missing"))
+                BASE.replace("2025-12-01","2027-01-02"),BASE+" ORDER BY missing"))
             assertThrows(BusinessException.class,()->parse(invalid));
     }
 
-    @Test void preciseQuestionsKeepScope() {
-        assertNull(ExactReport.match("2025年12月AA航班总数是多少？"));
-        assertNull(ExactReport.match("2025年12月延误率恰好100%的航线一共有多少条？有效样本至少30班。"));
-        assertTrue(ExactReport.match("2024年航班总数").answer(Map.of("flightCount",327)).contains("327 班"));
-        var route=ExactReport.match("2025年12月延误率恰好100%的航线一共有多少条？有效样本至少1班。");
-        assertTrue(route.query().plan().sql().contains("= SUM(eligible)"));
-        assertTrue(ExactReport.match("2025年12月有没有延误率超过100%的航线？").query().plan().sql().contains("> SUM(eligible)"));
-        assertTrue(ExactReport.match("2025年12月三个产品合计的保费和赔付比是多少？")
-                .answer(Map.of("sumPremiumAmount","3","sumPayoutAmount","2")).contains("66.67%"));
+    @Test void compositeQueriesRetainGrainAndScope() {
+        String sql = """
+                WITH daily AS (SELECT flight_date, SUM(total) AS n FROM v_analytics_rollup
+                  GROUP BY flight_date HAVING SUM(total)>1)
+                SELECT a.flight_date, RANK() OVER (ORDER BY a.n DESC) AS position
+                FROM daily a LEFT JOIN (SELECT settled_on, SUM(premium_amount) AS premium
+                   FROM v_analytics_settlement_product_daily GROUP BY settled_on) b
+                ON a.flight_date=b.settled_on WHERE a.n>(SELECT AVG(n) FROM daily)
+                """;
+        var plan=parse(sql).plan();
+        assertTrue(plan.sql().contains("grain='C'"));
+        assertTrue(plan.sql().contains("currency='CNY'"));
+        assertTrue(plan.sql().contains(" OVER ("));
+        for (String original:List.of("v_analytics_rollup","v_analytics_settlement_product_daily"))
+            assertThrows(BusinessException.class,()->parse(sql.replace(original,"insurance_policy")));
+        assertThrows(BusinessException.class,()->parse("WITH r AS (SELECT total FROM v_analytics_rollup) SELECT total FROM passenger"));
+        assertThrows(BusinessException.class,()->parse(BASE.replace("SUM","unsupported")));
+    }
+    @Test void amountsNeedEvidence() {
+        var refs=AgentTools.JSON.createArrayNode();
+        refs.addObject().put("body","满足约定后赔200元");
+        List<Map<String,Object>> reports=List.of(Map.of("dataSource","SIMULATED",
+                "rows",List.of(Map.of("total_premium",133560,"premium_count",6678))));
+        assertTrue(AgentFacts.amountsSupported("赔200元，本月总保费133,560元",reports,refs));
+        assertFalse(AgentFacts.amountsSupported("保费6678元",reports,refs));
+        assertFalse(AgentFacts.amountsSupported("保费133560元",List.of(),refs));
+    }
+
+    @Test void airportCodesUseAuthorizedDailyProjection() {
+        var plan=parse("SELECT SUM(total) AS n FROM v_analytics_rollup_routes WHERE origin_code='ATL' AND destination_code='MIA'").plan();
+        assertTrue(plan.sql().contains("FROM v_analytics_rollup WHERE grain='D'"));
+        assertEquals(List.of("ATL","MIA",101),plan.params());
     }
 }

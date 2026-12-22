@@ -39,8 +39,7 @@ public class PolicyQuestionService {
     PolicyQuestionService(PolicyRagSettings settings) {
         this.settings = settings;
         this.catalog = PolicyClauseCatalog.defaultCatalog();
-        this.answers = new PolicyAnswerService(catalog, settings, new PolicyRagQdrantSearch(catalog),
-                new OpenAiPolicyGenerator());
+        this.answers = new PolicyAnswerService(catalog, settings, new PolicyRagQdrantSearch(catalog));
     }
 
     public boolean configured() {
@@ -62,13 +61,24 @@ public class PolicyQuestionService {
     }
 
     /** POST /api/policy-questions：data 为写入业务事实后的问答输入，返回 answer/mode/citations 等。 */
+    @Autowired(required=false)
+    private com.flightdelayinsurance.module.analytics.AnalyticsQueries queries;
+
+    public KnowledgeSession knowledge() {
+        return new KnowledgeSession(catalog,settings,new PolicyRagQdrantSearch(catalog));
+    }
+
     public ObjectNode ask(JsonNode data) {
+        return ask(data,java.util.List.of(),ignored->{});
+    }
+
+    public ObjectNode ask(JsonNode data,java.util.List<String> history,java.util.function.Consumer<Object> events) {
         if (!configured())
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "条款服务暂不可用，仍可查看保单快照");
         if (!slots.tryAcquire())
             throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "问答正在处理其他请求");
         try {
-            return answers.answer(data);
+            return answers.answer(data,history,events,queries);
         } catch (BusinessException e) {
             throw e;
         } catch (RuntimeException e) {

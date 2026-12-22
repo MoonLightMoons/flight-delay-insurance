@@ -9,11 +9,11 @@ type Turn={question:string; steps:string[]; draft:string; reply?:ChatReply; erro
 const turns=ref<Turn[]>([]), input=ref(''), busy=ref(false), phase=ref(''), box=ref<HTMLElement>()
 let previous:string|undefined, controller:AbortController|undefined
 const names:Record<string,string>={
-  claim_record:'本人理赔记录',policy_record:'本人保单记录',calculate_payout:'赔付试算',policy_answer:'条款核验',execute_sql:'只读统计查询',settlement_aggregate:'资金汇总查询',
+  search_knowledge:'检索审核条款',current_context:'当前业务上下文',route_risk:'航线历史风险',build_chart:'根据查询结果绘图',claim_record:'本人理赔记录',policy_record:'本人保单记录',calculate_payout:'赔付试算',policy_answer:'条款核验',execute_sql:'只读统计查询',settlement_aggregate:'资金汇总查询',
   get_on_time_rates:'准点率',get_settlement_ratios:'结算赔付比',get_route_delay_rates:'航线延误率',
   get_delay_causes:'延误归因',get_severe_weather_routes:'天气影响'
 }
-const modes:Record<string,string>={POLICY_RECORD:'保单记录',CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充信息'}
+const modes:Record<string,string>={RULE_TRIAL:'规则试算',POLICY_RECORD:'保单记录',CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充信息'}
 function bottom(){nextTick(()=>{if(box.value)box.value.scrollTop=box.value.scrollHeight})}
 function reset(){
   controller?.abort(); controller=undefined; previous=undefined; busy.value=false
@@ -34,7 +34,7 @@ async function ask(question=input.value.trim()){
       if(event.delta)turn.draft+=event.delta
       if(event.tool){
         const args=event.parameters
-        const range=args?.dateFrom?' · '+args.dateFrom+' 至 '+args.dateTo+'（不含）':''
+        const range=args?.dateFrom&&args.dateTo?' · '+args.dateFrom+' 至 '+args.dateTo+'（不含）':''
         const metric=args?.aggregate?' · '+args.aggregate+'('+args.metric+')':''
         const count=event.rowCount!=null?event.rowCount+' 行'+(event.truncated?'（已截断）':''):event.citations+' 条依据'
         turn.steps.push((names[event.tool]||event.tool)+range+metric+' · '+(event.errorType?'调用失败':count+' · '+event.ms+' ms'))

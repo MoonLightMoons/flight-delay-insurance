@@ -13,8 +13,7 @@ class ChatControllerTest {
         var scope = new ChatController.Scope(actor,"policy",null,"1",null);
         String id = controller.remember(scope,List.of(),"到达延误119分钟赔吗");
         var turns = controller.recall(id,scope);
-        assertEquals("到达延误2小时赔吗",ChatController.resolve("那2小时呢？",turns));
-        assertEquals("起飞延误2小时呢",ChatController.resolve("起飞延误2小时呢",turns));
+        assertEquals(List.of("到达延误119分钟赔吗"),turns);
         var other = new Actor("2",Actor.PASSENGER,"2","2");
         assertThrows(BusinessException.class,()->controller.recall(id,new ChatController.Scope(other,"policy",null,"1",null)));
         assertThrows(BusinessException.class,()->controller.recall(id,new ChatController.Scope(actor,"policy",null,"2",null)));

@@ -20,19 +20,10 @@ final class AgentChart {
 
     static String requested(String question, String preference, String suggested) {
         if (preference != null && !"AUTO".equals(preference)) return preference;
-        if (question.contains("折线")) return "LINE";
-        if (question.contains("饼图") || question.contains("饼状")) return "PIE";
-        if (question.contains("柱状") || question.contains("条形")) return "BAR";
-        if (question.contains("表格")) return "TABLE";
-        if (question.contains("对比") && question.contains("图")) return "BAR";
         return TYPES.contains(suggested) ? suggested : "AUTO";
     }
 
     static String metric(String question, String tool, String hint) {
-        if (ReportSql.CAUSES.equals(tool) && question.contains("占比")) return "causeShare";
-        if (ReportSql.ON_TIME.equals(tool) && question.contains("准点率")) return "onTimeRate";
-        if (ReportSql.DELAY.equals(tool) && question.contains("延误率")) return "delayRate";
-        if (ReportSql.WEATHER.equals(tool)) return "severeWeatherDelayRate";
         return hint;
     }
 
@@ -104,6 +95,9 @@ final class AgentChart {
     static String category(String tool, List<Map<String, Object>> rows, String hint) {
         String preferred = present(rows, hint);
         if (preferred != null) return preferred;
+        if ((AnalystSql.NAME.equals(tool) || AnalystSql.MONEY.equals(tool)) && !rows.isEmpty())
+            return rows.getFirst().entrySet().stream().filter(e->!(e.getValue() instanceof Number)
+                    && !e.getKey().endsWith("Amount")).map(Map.Entry::getKey).findFirst().orElse(null);
         return switch (tool) {
             case ReportSql.CAUSES -> present(rows, "causeType");
             case AnalystSql.MONEY, ReportSql.CASH -> present(rows, "productCode") != null ? "productCode" : present(rows, "period");
@@ -116,9 +110,10 @@ final class AgentChart {
     static String value(String tool, List<Map<String, Object>> rows, String hint) {
         if (ReportSql.WEATHER.equals(tool) && present(rows,"weatherMinutes") != null) return "weatherMinutes";
         if (ReportSql.CASH.equals(tool) && present(rows,"productCode") != null) return "cashPayoutRatio";
-        if (AnalystSql.NAME.equals(tool)) return present(rows, "flightCount");
-        if (AnalystSql.MONEY.equals(tool) && !rows.isEmpty())
-            return rows.getFirst().keySet().stream().filter(k -> k.endsWith("Amount")).findFirst().orElse(null);
+        if ((AnalystSql.NAME.equals(tool) || AnalystSql.MONEY.equals(tool)) && !rows.isEmpty()) {
+            if (numeric(rows,hint)!=null) return hint;
+            return rows.getFirst().keySet().stream().filter(k -> numeric(rows,k)!=null || k.endsWith("Amount")).findFirst().orElse(null);
+        }
         String preferred = numeric(rows, hint);
         if (preferred != null) return preferred;
         return switch (tool) {

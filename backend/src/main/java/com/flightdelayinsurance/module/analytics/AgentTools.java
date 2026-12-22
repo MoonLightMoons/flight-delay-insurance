@@ -89,29 +89,6 @@ final class AgentTools {
                             .integer("limit", "分组数量上限，默认 100", 1, 100)
                             .required("dateFrom", "dateTo", "currency").done()));
 
-    static final java.time.LocalDate END_EXCLUSIVE = java.time.LocalDate.of(2026, 1, 1);
-
-    // 用户给了日期时保留模型拆分的多个区间。默认窗口以快照末日为锚点。
-    static void applyIntent(String question, String tool, Map<String,String> parameters) {
-        applyIntent(question, tool, parameters, false);
-    }
-
-    static void applyIntent(String question, String tool, Map<String,String> parameters, boolean followUp) {
-        String text = question.replaceAll("\\s+", "");
-        boolean dated = text.matches(".*(?:[0-9]{4}|[年月周季]|每日|每天|昨天|今天|前天|历史|全部|全量|[0-9]+[日号]|[0-9一二三四五六七八九十两]+天).*");
-        if ((!dated && !followUp) || text.matches(".*(?:最近|近|过去)(?:30|三十)天.*") && !text.matches(".*[0-9]{4}.*")) {
-            parameters.put("dateFrom", END_EXCLUSIVE.minusDays(30).toString());
-            parameters.put("dateTo", END_EXCLUSIVE.toString());
-        }
-        if (ReportSql.CASH.equals(tool) && text.matches(".*(?:按|每|各|不同|分).*产品.*"))
-            parameters.put("groupBy", "PRODUCT");
-        if (ReportSql.WEATHER.equals(tool) && text.matches(".*(?:总时长|累计时长|总分钟|分钟数|时长最多|时长最长).*")
-                && !text.matches(".*(?:占比|比例|超过|大于).*")) {
-            parameters.put("rankBy", "MINUTES");
-            parameters.remove("weatherThresholdMinutes");
-        }
-    }
-
     private AgentTools() {
     }
 

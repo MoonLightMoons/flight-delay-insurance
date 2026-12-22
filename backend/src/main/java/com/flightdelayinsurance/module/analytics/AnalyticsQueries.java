@@ -77,6 +77,10 @@ public class AnalyticsQueries {
         return new ReportSql(parameters).plan(tool,useRollup,false);
     }
 
+    public Object routeRisk(Map<String,String> params) {
+        return execute(ReportSql.RISK,params).get("rows");
+    }
+
     Map<String, Object> execute(String tool, Map<String, String> q) {
         return execute(tool,q,false);
     }
@@ -110,23 +114,8 @@ public class AnalyticsQueries {
             return Map.of("tool", AnalystSql.NAME, "parameters", params, "rows", rows,
                     "rowCount", rows.size(), "truncated", false, "warnings", List.of(), "columns", rows.isEmpty() ? List.of() : columns(rows));
         }
-        boolean money = "v_analytics_settlement_product_daily".equals(params.get("view"));
+        boolean money = params.containsKey("currency");
         return executePlan(money ? AnalystSql.MONEY : AnalystSql.NAME, params, query.plan());
-    }
-
-    private static String flightLabel(Map<String,String> parameters) {
-        String aggregation = switch (parameters.get("aggregate")) {
-            case "MAX" -> "单日最高";
-            case "MIN" -> "单日最低";
-            case "AVG" -> "有记录日期的日均";
-            default -> "累计";
-        };
-        String metric = switch (parameters.get("metric")) {
-            case "cancelled" -> "取消班次";
-            case "delay_count" -> "延误班次";
-            default -> "航班量";
-        };
-        return aggregation + metric;
     }
 
     private Map<String, Object> executePlan(String tool, Map<String, String> q, ReportSql.Plan plan) {
@@ -163,11 +152,10 @@ public class AnalyticsQueries {
         result.put("rows", rows);
         result.put("warnings", warnings);
         List<Map<String,String>> fields = rows.isEmpty() ? List.of() : columns(rows);
-        if (AnalystSql.NAME.equals(tool)) {
-            for (var field : fields) if ("flightCount".equals(field.get("key"))) {
-                field.put("label", flightLabel(q));
-                field.put("unit", "班");
-            }
+        if (!rows.isEmpty() && (AnalystSql.NAME.equals(tool) || AnalystSql.MONEY.equals(tool))) {
+            for (var field:fields)
+                if (rows.getFirst().get(field.get("key")) instanceof Number)
+                    field.put("type","number");
         }
         result.put("columns", fields);
         audit.info("分析请求 {} {} 区间 {} 到 {} 从库 {} 行 {} ms", queryId, tool, q.get("dateFrom"),

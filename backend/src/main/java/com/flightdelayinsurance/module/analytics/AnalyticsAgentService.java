@@ -56,6 +56,8 @@ public class AnalyticsAgentService {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
+    @Autowired(required=false)
+    private com.flightdelayinsurance.module.policy.rag.PolicyQuestionService policies;
     private final AnalyticsQueries queries;
     private final ObjectMapper json;
     private final AgentSettings settings;
@@ -125,36 +127,51 @@ public class AnalyticsAgentService {
         long start = System.nanoTime();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(message("system", systemPrompt()));
-        if (!turns.isEmpty())
-            messages.add(message("user", "以下为历史对话，仅用于理解指代和沿用筛选条件，数值需重新查询。\n"
-                    + String.join("\n", turns)));
+        com.flightdelayinsurance.module.ai.AgentLoop.appendTurns(messages,turns);
         messages.add(message("user", question));
         List<Map<String, Object>> calls = new ArrayList<>();
         List<Map<String, Object>> collected = new ArrayList<>();
         List<Map<String,Object>> metadata = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         Set<String> warnings = new LinkedHashSet<>();
-        ExactReport exact = admin ? ExactReport.match(question) : null;
-        String content;
-        if (exact != null) {
-            long begin = System.nanoTime();
-            var data = queries.analyst(exact.query());
-            Map<String,Object> record = Map.of("tool", AnalystSql.NAME, "parameters", exact.query().parameters(),
-                    "rowCount", data.get("rowCount"), "truncated", false, "ms", (System.nanoTime()-begin)/1_000_000);
-            calls.add(record);
-            send.accept(record);
-            collected.add(data);
+        var registry=new com.flightdelayinsurance.module.ai.ToolRegistry(send);
+        var knowledge=admin && policies!=null && policies.configured()?policies.knowledge():null;
+        if (knowledge!=null) knowledge.register(registry,"ALL");
+        java.util.function.Function<Map<String,Object>,JsonNode> collect = data -> {
+            if (data.get("parameters") instanceof Map<?,?> params && params.containsKey("operation")) metadata.add(data);
+            else collected.add(data);
             warnings.addAll(strings(data.get("warnings")));
-            var rows = (List<?>) data.get("rows");
-            String answer = rows.isEmpty() ? "暂无数据。" : exact.answer((Map<?,?>) rows.getFirst());
-            content = json.createObjectNode().put("status","SUCCESS").put("answer",answer).put("chartType","TABLE").toString();
-        } else content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
+            return json.valueToTree(data);
+        };
+        for (var tool:AgentTools.ALL) registry.register(tool.wire(),args->{
+            var params=AgentTools.normalize(tool.name(),args);
+            queries.plan(tool.name(),params);
+            return collect.apply(queries.execute(tool.name(),params));
+        });
+        if (admin) registry.register(AgentTools.SQL.wire(),args->collect.apply(queries.analyst(AnalystSql.parse(args))));
+        var chartsByQuery = new java.util.IdentityHashMap<Map<String,Object>,ObjectNode>();
+        if (admin) registry.add("build_chart","从本轮最近一次有效统计结果绘图，使用实际字段名，不接收模型提供的数值。",
+                Map.of("type","BAR、LINE、PIE、TABLE","categoryKey","分类列","valueKey","数值列"),
+                List.of("type","categoryKey","valueKey"),args -> {
+                    if (collected.isEmpty() || !AgentFacts.hasRows(collected.getLast()))
+                        throw com.flightdelayinsurance.common.Inputs.bad("没有可绘图的查询结果");
+                    var data=collected.getLast();
+                    String type=args.path("type").asText();
+                    String category=args.path("categoryKey").asText(), value=args.path("valueKey").asText();
+                    if (!AgentChart.TYPES.contains(type) || !rowsOf(data).getFirst().keySet().containsAll(List.of(category,value)))
+                        throw com.flightdelayinsurance.common.Inputs.bad("请使用查询结果中已有的列及允许的图表类型");
+                    var chart=AgentChart.build(String.valueOf(data.get("tool")),rowsOf(data),columnsOf(data),type,category,value);
+                    chartsByQuery.put(data,chart);
+                    return chart;
+                });
+        String content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
                 history -> {
                     if (!collected.isEmpty()) send.accept(Map.of("phase", "正在解读查询结果"));
-                    if (!collected.isEmpty() && send != NO_EVENTS
+                    if (!collected.isEmpty() && collected.stream().noneMatch(d->"SIMULATED".equals(d.get("dataSource")))
+                            && calls.stream().noneMatch(c->"search_knowledge".equals(c.get("tool"))) && send != NO_EVENTS
                             && "api.deepseek.com".equalsIgnoreCase(URI.create(settings.base()).getHost()))
-                        return stream(requestBody(history, true, false, admin), send);
-                    return chat(history, true, false, admin);
+                        return stream(requestBody(history, true, false, registry.definitions()), send);
+                    return chat(history, true, false, registry.definitions());
                 }, call -> {
             String name = call.path("function").path("name").asText("");
             Map<String, Object> record = new LinkedHashMap<>();
@@ -162,35 +179,22 @@ public class AnalyticsAgentService {
             try {
                 JsonNode arguments = json.readTree(call.path("function").path("arguments").asText("{}"));
                 long begin = System.nanoTime();
-                Map<String, Object> data;
-                Map<String, String> parameters;
-                if (admin && AnalystSql.NAME.equals(name)) {
-                    var query = AnalystSql.parse(arguments);
-                    parameters = query.parameters();
-                    data = queries.analyst(query);
-                } else {
-                    parameters = AgentTools.normalize(name, arguments);
-                    AgentTools.applyIntent(question, name, parameters, !turns.isEmpty());
-                    queries.plan(name, parameters);
-                    data = queries.execute(name, parameters);
-                }
-                record.put("parameters", parameters);
-                record.put("rowCount", data.get("rowCount"));
-                record.put("truncated", data.get("truncated"));
-                record.put("ms", (System.nanoTime() - begin) / 1_000_000);
+                JsonNode data=registry.execute(name,arguments);
+                if (data.has("parameters")) record.put("parameters",data.path("parameters"));
+                record.put("rowCount",data.isArray()?data.size():data.path("rowCount").asInt());
+                record.put("truncated",data.path("truncated").asBoolean());
+                record.put("ms",(System.nanoTime()-begin)/1_000_000);
                 calls.add(record);
-                send.accept(record);
-                if (parameters.containsKey("operation")) metadata.add(data);
-                else collected.add(data);
-                warnings.addAll(strings(data.get("warnings")));
-                return toolContent(data);
+                if (data.isObject() && data.has("tool")) {
+                    ((ObjectNode)data).put("tool",name);
+                    ((ObjectNode)data).remove(List.of("queryId","latencyMs"));
+                }
+                return data.toString();
             } catch (BusinessException e) {
                 String type = e.getStatus() == HttpStatus.BAD_REQUEST ? AMBIGUOUS : SERVICE;
                 record.put("error", e.getMessage());
                 record.put("errorType", type);
-                record.put("arguments", call.path("function").path("arguments").asText(""));
                 calls.add(record);
-                send.accept(Map.of("tool", name, "errorType", type));
                 failures.add(type);
                 return error(e.getMessage());
             } catch (IOException e) {
@@ -202,6 +206,20 @@ public class AnalyticsAgentService {
             }
         });
         List<Map<String, Object>> usable = collected.stream().filter(AgentFacts::hasRows).toList();
+        var parsed=parseReply(content);
+        var references=knowledge==null?json.createArrayNode():knowledge.citations(parsed.path("citations"));
+        if (usable.isEmpty() && !references.isEmpty() && "SUCCESS".equals(parsed.path("status").asText())) {
+            var bodies=new ArrayList<String>();
+            references.forEach(row->bodies.add(row.path("body").asText()));
+            var out=noResultReply("SUCCESS",String.join("\n",bodies),calls,start);
+            out.remove("clarification"); out.putArray("warnings"); out.set("citations",references);
+            return out;
+        }
+        if (usable.isEmpty() && collected.isEmpty() && failures.isEmpty() && "NEED_CLARIFICATION".equals(parsed.path("status").asText())) {
+            var clarify=parsed.path("clarification").asText("");
+            if (!clarify.isBlank() && clarify.length()<=250)
+                return noResultReply("NEED_CLARIFICATION",clarify,calls,start);
+        }
         if (usable.isEmpty() && collected.isEmpty() && !metadata.isEmpty() && failures.isEmpty()) {
             String answer = !warnings.isEmpty() ? String.join(" ",warnings) : parseReply(content).path("answer").asText("");
             if (answer.isBlank()) answer = "已读取授权目录或查询计划。";
@@ -215,7 +233,7 @@ public class AnalyticsAgentService {
         var results = usable;
         if (content == null || content.isBlank()) {
             messages.add(message("user", "请直接输出最终结论，不要再调用工具。"));
-            content = chat(messages, false, true, admin).path("choices").path(0).path("message").path("content").asText("");
+            content = chat(messages, false, true, registry.definitions()).path("choices").path(0).path("message").path("content").asText("");
         }
 
         ObjectNode reply = parseReply(content);
@@ -228,7 +246,14 @@ public class AnalyticsAgentService {
             if (clarification.isEmpty()) clarification = answer.isEmpty() ? "请补充统计区间、统计对象或指标。" : answer;
             answer = clarification;
         } else {
-            // 模型可以引用工具返回的真实数值并做合理推导，这里不再做正则核验或数字剔除。
+            if (!AgentFacts.amountsSupported(answer,results,references)) {
+                answer="金额未通过核验，请查看下方统计明细及已核验条款。";
+                warnings.add("模型金额与证据不一致");
+            }
+            if (reply.path("citations").size()>0 && references.isEmpty()) {
+                answer="无法核验条款引用，请以本次查询明细为准。";
+                warnings.add("引用不属于当前检索结果");
+            }
             if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
         }
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
@@ -240,6 +265,7 @@ public class AnalyticsAgentService {
         out.put("queryId", UUID.randomUUID().toString());
         out.put("status", status);
         out.put("answer", answer);
+        out.set("citations",references);
         if (!clarification.isEmpty()) out.put("clarification", clarification);
         out.put("model", settings.model());
         ArrayNode callNodes = out.putArray("toolCalls");
@@ -255,9 +281,10 @@ public class AnalyticsAgentService {
             for (var result : results) {
                 String tool = String.valueOf(result.get("tool"));
                 String hint = tool.equals(last.get("tool")) ? reply.path("valueKey").asText(null) : null;
-                var chart = AgentChart.build(tool, rowsOf(result), columnsOf(result), chartType, null,
+                var chart = AgentChart.build(tool, rowsOf(result), columnsOf(result), chartType, reply.path("categoryKey").asText(null),
                         AgentChart.metric(question, tool, hint));
-                if (result.get("parameters") instanceof Map<?,?> params)
+                if ("AUTO".equals(preference) && chartsByQuery.containsKey(result)) chart=chartsByQuery.get(result);
+                if (result.get("parameters") instanceof Map<?,?> params && params.containsKey("dateFrom") && params.containsKey("dateTo"))
                     chart.put("range", params.get("dateFrom") + " 至 " + params.get("dateTo") + "（不含）");
                 charts.add(chart);
             }
@@ -308,8 +335,8 @@ public class AnalyticsAgentService {
         return out;
     }
 
-    private JsonNode chat(List<ObjectNode> messages, boolean tools, boolean jsonMode, boolean admin) {
-        ObjectNode body = requestBody(messages, tools, jsonMode, admin);
+    private JsonNode chat(List<ObjectNode> messages, boolean tools, boolean jsonMode, ArrayNode definitions) {
+        ObjectNode body = requestBody(messages, tools, jsonMode, definitions);
         try {
             return post(settings.base() + "/chat/completions", body);
         } catch (BusinessException e) {
@@ -319,7 +346,7 @@ public class AnalyticsAgentService {
         }
     }
 
-    private ObjectNode requestBody(List<ObjectNode> messages, boolean tools, boolean jsonMode, boolean admin) {
+    private ObjectNode requestBody(List<ObjectNode> messages, boolean tools, boolean jsonMode, ArrayNode definitions) {
         ObjectNode body = json.createObjectNode();
         body.put("model", settings.model());
         body.put("temperature", settings.temperature());
@@ -329,9 +356,7 @@ public class AnalyticsAgentService {
         ArrayNode list = body.putArray("messages");
         for (ObjectNode item : messages) list.add(item);
         if (tools) {
-            ArrayNode definitions = body.putArray("tools");
-            for (AgentTools.Tool tool : AgentTools.ALL) definitions.add(tool.wire());
-            if (admin) definitions.add(AgentTools.SQL.wire());
+            body.set("tools", definitions);
             body.put("tool_choice", "auto");
         }
         if (jsonMode) body.putObject("response_format").put("type", "json_object");
@@ -403,6 +428,8 @@ public class AnalyticsAgentService {
     private String systemPrompt() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         return "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
+                + "通过 execute_sql 在数据库内完成精确计算、总量、分组后计数和比例；专用工具适合常规报表。字段来自实际结果，按需提供 categoryKey 与 valueKey。"
+                + "机场三字码请在航线日视图用 origin_code 和 destination_code 筛选，不得猜测机场或航司编号。不提供个人账户及余额查询，不可用保险条款代答，超出能力需澄清。问及保险条款时使用 search_knowledge，可与统计工具组合，最终 JSON 附 citations 数组，仅使用工具返回的相关 id。"
                 + "规则：\n"
                 + "1. 只能依据工具返回的数据作答：可以引用工具返回的真实数值、比例与派生比较，"
                 + "但禁止编造、改写或替换为工具结果中不存在的数字，也不得把不同分组或不同指标的数值互换。\n"
@@ -411,12 +438,12 @@ public class AnalyticsAgentService {
                 + "3. 根据返回结果继续查询，避免重复；遇到截断要注明范围；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
                 + "4. 历史航班覆盖 [2024-01-01,2026-01-01)，包括 2025-12-31，dateTo 不含当天，今天是 " + today
-                + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。跨年对比按年分别调用一次相同工具。\n"
+                + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。\n"
                 + "5. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要提示低样本。\n"
                 + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
                 + "7. 最终只输出 JSON：{\"status\":\"SUCCESS 或 NEED_CLARIFICATION\",\"answer\":\"基于工具数据的中文分析\","
                 + "\"clarification\":null 或待补充信息,\"chartType\":\"BAR|LINE|PIE|TABLE\","
-                + "\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
+                + "\"citations\":[\"仅已引用的条款id\"],\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
     }
 
     private ObjectNode message(String role, String content) {
@@ -430,25 +457,6 @@ public class AnalyticsAgentService {
         ObjectNode node = json.createObjectNode();
         node.put("error", message == null ? "工具执行失败" : message);
         return node.toString();
-    }
-
-    @SuppressWarnings("unchecked")
-    private String toolContent(Map<String, Object> data) {
-        ObjectNode brief = json.createObjectNode();
-        brief.put("tool", AnalystSql.MONEY.equals(data.get("tool")) ? AnalystSql.NAME : String.valueOf(data.get("tool")));
-        brief.set("dataSource", json.valueToTree(data.get("dataSource")));
-        brief.set("parameters", json.valueToTree(data.get("parameters")));
-        brief.put("dataAsOf", String.valueOf(data.get("dataAsOf")));
-        brief.put("rowCount", ((Number) data.get("rowCount")).intValue());
-        brief.put("truncated", Boolean.TRUE.equals(data.get("truncated")));
-        brief.set("columns", json.valueToTree(data.get("columns")));
-        ArrayNode rows = brief.putArray("rows");
-        List<Map<String, Object>> all = (List<Map<String, Object>>) data.get("rows");
-        for (int i = 0; i < all.size(); i++)
-            rows.add(json.valueToTree(all.get(i)));
-        ArrayNode warns = brief.putArray("warnings");
-        for (String warning : strings(data.get("warnings"))) warns.add(warning);
-        return brief.toString();
     }
 
     @SuppressWarnings("unchecked")

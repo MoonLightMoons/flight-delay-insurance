@@ -18,6 +18,38 @@ final class AgentFacts {
             "causeType", "flightNumber", "date", "airline");
     private static final List<String> COUNT_KEYS = List.of("eligibleFlights", "totalFlights", "delayedFlights");
 
+    private static final java.util.regex.Pattern AMOUNT = java.util.regex.Pattern.compile(
+            "([0-9]+(?:[.][0-9]+)?)\\s*(万|亿)?元");
+
+    /** 金额只能来自已返回的模拟资金结果或本轮核实的条款。 */
+    static boolean amountsSupported(String answer,List<Map<String,Object>> results,
+                                    com.fasterxml.jackson.databind.JsonNode citations) {
+        var verified = new java.util.HashSet<BigDecimal>();
+        for (var data:results) {
+            if (!"SIMULATED".equals(data.get("dataSource"))) continue;
+            for (var row:rows(data)) for (var entry:row.entrySet()) {
+                String name=entry.getKey().toLowerCase(java.util.Locale.ROOT);
+                if (name.contains("count") || name.contains("ratio") || name.endsWith("rate")) continue;
+                if (!(name.contains("amount") || name.contains("premium") || name.contains("payout")
+                        || name.contains("income") || name.contains("revenue"))) continue;
+                try { verified.add(new BigDecimal(String.valueOf(entry.getValue())).stripTrailingZeros()); }
+                catch (NumberFormatException ignored) { }
+            }
+        }
+        for (var item:citations) {
+            var matches=AMOUNT.matcher(item.path("body").asText());
+            while (matches.find()) verified.add(amount(matches));
+        }
+        var matches=AMOUNT.matcher(answer.replace(",",""));
+        while (matches.find()) if (!verified.contains(amount(matches))) return false;
+        return true;
+    }
+
+    private static BigDecimal amount(java.util.regex.Matcher m) {
+        return new BigDecimal(m.group(1)).movePointRight(m.group(2)==null?0:"万".equals(m.group(2))?4:8)
+                .stripTrailingZeros();
+    }
+
     private AgentFacts() {
     }
 
@@ -59,6 +91,8 @@ final class AgentFacts {
                     if (amount != null) metrics.add(label + " " + money(amount));
                 }
             }
+            if (metrics.isEmpty() && (AnalystSql.NAME.equals(data.get("tool")) || AnalystSql.MONEY.equals(data.get("tool"))))
+                row.forEach((key,value)-> { if (value!=null) metrics.add(key+" "+value); });
             if (metrics.isEmpty()) continue;
             String category = category(row);
             out.add((i == 0 ? prefix : "") + (category == null ? "" : category + "：") + String.join("，", metrics));
