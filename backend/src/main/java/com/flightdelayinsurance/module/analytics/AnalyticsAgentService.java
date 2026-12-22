@@ -30,7 +30,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import com.flightdelayinsurance.module.ai.AgentReply;
+import com.flightdelayinsurance.module.ai.AgentLoop;
+import com.flightdelayinsurance.module.ai.ModelStream;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -47,9 +48,6 @@ public class AnalyticsAgentService {
     /** 工具失败分类：参数不明确与查询服务异常需要给用户完全不同的处置建议。 */
     private static final String AMBIGUOUS = "AMBIGUOUS";
     private static final String SERVICE = "SERVICE";
-    private static final String CLARIFY_HINT = "统计条件不完整或参数不被接受，请补充日期区间、统计对象与指标，"
-            + "例如“2025 年各航司准点率”。";
-    private static final String NO_DATA_HINT = "所选区间与筛选条件下没有匹配的历史航班记录，请调整日期区间或筛选条件。";
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -166,11 +164,9 @@ public class AnalyticsAgentService {
         String content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
                 history -> {
                     if (!collected.isEmpty()) send.accept(Map.of("phase", "正在解读查询结果"));
-                    if (!collected.isEmpty() && collected.stream().noneMatch(d->"SIMULATED".equals(d.get("dataSource")))
-                            && calls.stream().noneMatch(c->"search_knowledge".equals(c.get("tool"))) && send != NO_EVENTS
-                            && "api.deepseek.com".equalsIgnoreCase(URI.create(settings.base()).getHost()))
-                        return stream(requestBody(history, true, false, registry.definitions()), send);
-                    return chat(history, true, false, registry.definitions());
+                    var body=requestBody(history,registry.definitions());
+                    return send==NO_EVENTS ? post(settings.base()+"/chat/completions",body)
+                            : ModelStream.request(settings.base(),settings.key(),settings.timeoutMs(),json,body,send);
                 }, call -> {
             String name = call.path("function").path("name").asText("");
             Map<String, Object> record = new LinkedHashMap<>();
@@ -205,63 +201,19 @@ public class AnalyticsAgentService {
             }
         });
         List<Map<String, Object>> usable = collected.stream().filter(AgentFacts::hasRows).toList();
-        var parsed=parseReply(content);
-        var references=knowledge==null?json.createArrayNode():knowledge.citations(parsed.path("citations"));
-        if (usable.isEmpty() && !references.isEmpty()) {
-            var bodies=new ArrayList<String>();
-            references.forEach(row->bodies.add(row.path("body").asText()));
-            var out=noResultReply("SUCCESS",String.join("\n",bodies),calls,start);
-            out.remove("clarification"); out.putArray("warnings"); out.set("citations",references);
-            return out;
-        }
-        if (calls.isEmpty()) {
-            String text=AgentReply.direct(parsed);
-            if (!text.isBlank()) {
-                var out=noResultReply("SUCCESS",text,calls,start);
-                out.remove("clarification");
-                out.putArray("warnings");
-                return out;
-            }
-        }
-        if (usable.isEmpty() && collected.isEmpty() && !metadata.isEmpty() && failures.isEmpty()) {
-            String answer = !warnings.isEmpty() ? String.join(" ",warnings) : parseReply(content).path("answer").asText("");
-            if (answer.isBlank()) answer = "已读取授权目录或查询计划。";
-            ObjectNode result = noResultReply("SUCCESS",answer,calls,start);
-            result.remove("clarification");
-            result.set("warnings",json.valueToTree(warnings));
-            result.set("metadata",json.valueToTree(metadata));
-            return result;
-        }
-        if (usable.isEmpty()) return noResult(calls, failures, start);
-        var results = usable;
-        if (content == null || content.isBlank()) {
-            messages.add(message("user", "请直接输出最终结论，不要再调用工具。"));
-            content = chat(messages, false, true, registry.definitions()).path("choices").path(0).path("message").path("content").asText("");
-        }
-
-        ObjectNode reply = parseReply(content);
-        String status = "SUCCESS";
-        String answer = reply.path("answer").asText("").strip();
-        Map<String, Object> last = results.getLast();
-        if (!AgentFacts.amountsSupported(answer,results,references)) {
-            answer="金额未通过核验，请查看下方统计明细及已核验条款。";
-            warnings.add("模型金额与证据不一致");
-        }
-        if (reply.path("citations").size()>0 && references.isEmpty()) {
-            answer="无法核验条款引用，请以本次查询明细为准。";
-            warnings.add("引用不属于当前检索结果");
-        }
-        if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
-        // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
+        var results=usable;
+        var last=results.isEmpty()?null:results.getLast();
+        String status=(!failures.isEmpty() || !collected.isEmpty()) && results.isEmpty() && metadata.isEmpty()
+                ? "NEED_CLARIFICATION" : "SUCCESS";
+        if (content==null || content.isBlank()) warnings.add("模型没有生成正文，请查看工具记录");
         if (results.stream().anyMatch(row -> "SIMULATED".equals(row.get("dataSource"))))
-            answer = cashDisclosure(answer, ReportSql.CASH);
-        else answer = cashDisclosure(answer, String.valueOf(last.get("tool")));
-
+            warnings.add("结算数据来自模拟资金流水");
         ObjectNode out = json.createObjectNode();
         out.put("queryId", UUID.randomUUID().toString());
         out.put("status", status);
-        out.put("answer", answer);
-        out.set("citations",references);
+        out.put("answer", content==null?"":content);
+        if (knowledge!=null) out.set("citations",knowledge.sources());
+        if (!metadata.isEmpty()) out.set("metadata",json.valueToTree(metadata));
         out.put("model", settings.model());
         ArrayNode callNodes = out.putArray("toolCalls");
         for (Map<String, Object> call : calls) callNodes.add(json.valueToTree(call));
@@ -271,13 +223,11 @@ public class AnalyticsAgentService {
         ArrayNode factNodes = out.putArray("facts");
         AgentFacts.conclusions(results, 5).forEach(factNodes::add);
         if (last != null) {
-            String chartType = AgentChart.requested(question, preference, reply.path("chartType").asText("AUTO"));
+            String chartType = AgentChart.requested(question, preference, "AUTO");
             ArrayNode charts = out.putArray("charts");
             for (var result : results) {
                 String tool = String.valueOf(result.get("tool"));
-                String hint = tool.equals(last.get("tool")) ? reply.path("valueKey").asText(null) : null;
-                var chart = AgentChart.build(tool, rowsOf(result), columnsOf(result), chartType, reply.path("categoryKey").asText(null),
-                        AgentChart.metric(question, tool, hint));
+                var chart = AgentChart.build(tool, rowsOf(result), columnsOf(result), chartType, null, null);
                 if ("AUTO".equals(preference) && chartsByQuery.containsKey(result)) chart=chartsByQuery.get(result);
                 if (result.get("parameters") instanceof Map<?,?> params && params.containsKey("dateFrom") && params.containsKey("dateTo"))
                     chart.put("range", params.get("dateFrom") + " 至 " + params.get("dateTo") + "（不含）");
@@ -298,50 +248,7 @@ public class AnalyticsAgentService {
         return out;
     }
 
-    /**
-     * 没有任何有效查询结果时的统一出口：参数不明确与查询无结果都由服务端给出提示，
-     * 一律不采用模型生成的具体数值；全部工具都是服务异常时直接 503，交前端回退受控接口。
-     */
-    private ObjectNode noResult(List<Map<String, Object>> calls, List<String> failures, long start) {
-        long succeeded = calls.stream().filter(call -> !call.containsKey("error")).count();
-        if (succeeded > 0) return noResultReply("NEED_CLARIFICATION", NO_DATA_HINT, calls, start);
-        if (failures.contains(AMBIGUOUS)) return noResultReply("NEED_CLARIFICATION", CLARIFY_HINT, calls, start);
-        if (!failures.isEmpty())
-            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "分析从库查询失败，请稍后重试或改用受控统计接口");
-        return noResultReply("NEED_CLARIFICATION", CLARIFY_HINT, calls, start);
-    }
-
-    private ObjectNode noResultReply(String status, String message, List<Map<String, Object>> calls, long start) {
-        ObjectNode out = json.createObjectNode();
-        out.put("queryId", UUID.randomUUID().toString());
-        out.put("status", status);
-        out.put("answer", message);
-        out.put("clarification", message);
-        out.put("model", settings.model());
-        ArrayNode callNodes = out.putArray("toolCalls");
-        for (Map<String, Object> call : calls) callNodes.add(json.valueToTree(call));
-        out.putArray("results");
-        out.putArray("facts");
-        out.put("rowCount", 0);
-        out.putArray("warnings").add("本次没有任何可用的统计结果，已跳过模型结论");
-        out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("精算问答 {} 无可用结果 状态 {} {} ms", out.path("queryId").asText(), status,
-                out.path("latencyMs").asLong());
-        return out;
-    }
-
-    private JsonNode chat(List<ObjectNode> messages, boolean tools, boolean jsonMode, ArrayNode definitions) {
-        ObjectNode body = requestBody(messages, tools, jsonMode, definitions);
-        try {
-            return post(settings.base() + "/chat/completions", body);
-        } catch (BusinessException e) {
-            if (!jsonMode || e.getStatus() != HttpStatus.BAD_REQUEST) throw e;
-            body.remove("response_format");
-            return post(settings.base() + "/chat/completions", body);
-        }
-    }
-
-    private ObjectNode requestBody(List<ObjectNode> messages, boolean tools, boolean jsonMode, ArrayNode definitions) {
+    private ObjectNode requestBody(List<ObjectNode> messages, ArrayNode definitions) {
         ObjectNode body = json.createObjectNode();
         body.put("model", settings.model());
         body.put("temperature", settings.temperature());
@@ -350,41 +257,9 @@ public class AnalyticsAgentService {
             body.putObject("thinking").put("type", "disabled");
         ArrayNode list = body.putArray("messages");
         for (ObjectNode item : messages) list.add(item);
-        if (tools) {
-            body.set("tools", definitions);
-            body.put("tool_choice", "auto");
-        }
-        if (jsonMode) body.putObject("response_format").put("type", "json_object");
+        body.set("tools",definitions);
+        body.put("tool_choice","auto");
         return body;
-    }
-
-    private JsonNode stream(ObjectNode body, java.util.function.Consumer<Object> send) {
-        var builder = HttpRequest.newBuilder(URI.create(settings.base() + "/chat/completions"))
-                .timeout(Duration.ofMillis(settings.timeoutMs())).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.put("stream", true).toString()));
-        if (settings.key() != null && !settings.key().isBlank())
-            builder.header("Authorization", "Bearer " + settings.key());
-        try {
-            var response = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-            try (var input = response.body()) {
-                if (response.statusCode() != 200)
-                    throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "分析模型流式请求失败");
-                var timeout = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                    try { input.close(); } catch (IOException ignored) { }
-                }, java.util.concurrent.CompletableFuture.delayedExecutor(settings.timeoutMs(),
-                        java.util.concurrent.TimeUnit.MILLISECONDS));
-                try {
-                    return new ModelStream(json, send).read(input);
-                } finally {
-                    timeout.cancel(false);
-                }
-            }
-        } catch (InterruptedException failure) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "模型请求中断");
-        } catch (IOException failure) {
-            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "模型响应未完成");
-        }
     }
 
     private JsonNode post(String url, ObjectNode body) {
@@ -422,9 +297,9 @@ public class AnalyticsAgentService {
 
     private String systemPrompt() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
-        return AgentReply.CONVERSATION + "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
-                + "通过 execute_sql 在数据库内完成精确计算、总量、分组后计数和比例；专用工具适合常规报表。字段来自实际结果，按需提供 categoryKey 与 valueKey。"
-                + "机场三字码请在航线日视图用 origin_code 和 destination_code 筛选，不得猜测机场或航司编号。不提供个人账户及余额查询，不可用保险条款代答，超出能力需澄清。问及保险条款时使用 search_knowledge，可与统计工具组合，最终 JSON 附 citations 数组，仅使用工具返回的相关 id。"
+        return AgentLoop.CONVERSATION + "你是航延险精算分析助手，只能通过给定工具查询只读统计视图。\n"
+                + "通过 execute_sql 在数据库内完成精确计算、总量、分组后计数和比例；专用工具适合常规报表。需要图表时调用 build_chart 选择实际字段。"
+                + "机场三字码请在航线日视图用 origin_code 和 destination_code 筛选，不得猜测机场或航司编号。不提供个人账户及余额查询，不可用保险条款代答，超出能力需澄清。问及保险条款时使用 search_knowledge，可与统计工具组合。"
                 + "规则：\n"
                 + "1. 统计结论只能依据工具返回的数据：可以引用工具返回的真实数值、比例与派生比较，"
                 + "但禁止编造、改写或替换为工具结果中不存在的数字，也不得把不同分组或不同指标的数值互换。\n"
@@ -435,10 +310,7 @@ public class AnalyticsAgentService {
                 + "4. 历史航班覆盖 [2024-01-01,2026-01-01)，包括 2025-12-31，dateTo 不含当天，今天是 " + today
                 + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。\n"
                 + "5. 延误口径为到达晚点 ≥ 15 分钟；取消与改降单独计数。有效样本偏少时要提示低样本。\n"
-                + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。\n"
-                + "7. 使用工具后用 JSON 返回结果：{\"answer\":\"基于工具数据的中文分析\","
-                + "\"chartType\":\"BAR|LINE|PIE|TABLE\","
-                + "\"citations\":[],\"categoryKey\":\"分类字段\",\"valueKey\":\"数值字段\"}。";
+                + "6. 结算赔付比来自模拟资金流水（SIMULATED），解释时必须说明不是 BTS 实测数据。";
     }
 
     private ObjectNode message(String role, String content) {
@@ -473,10 +345,6 @@ public class AnalyticsAgentService {
         return List.of();
     }
 
-    private ObjectNode parseReply(String content) {
-        return AgentReply.parse(content, json);
-    }
-
     /** 不依赖模型的确定性摘要：区间、行数与首行指标，用于服务端事实为空时兜底展示。 */
 
     @SuppressWarnings("unchecked")
@@ -502,13 +370,6 @@ public class AnalyticsAgentService {
         }
         if (ReportSql.CASH.equals(tool)) text.append("（模拟资金流水）");
         return text.append("。").toString();
-    }
-
-    /** 结算类回答必须带模拟资金说明，模型漏写时由服务端补上。 */
-    static String cashDisclosure(String answer, String tool) {
-        if (answer == null || !ReportSql.CASH.equals(tool)) return answer;
-        if (answer.contains("模拟")) return answer;
-        return answer + "（结算数据为模拟资金流水，并非 BTS 实测。）";
     }
 
     private static String format(String key, double value) {

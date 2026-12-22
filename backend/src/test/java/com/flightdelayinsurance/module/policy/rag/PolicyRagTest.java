@@ -36,7 +36,7 @@ class PolicyRagTest {
     private final PolicyAnswerService service = new PolicyAnswerService(CATALOG, EMPTY, null);
     private PolicyAgent session(ObjectNode in) {
         return new PolicyAgent(in,PRODUCT,CATALOG,new KnowledgeSession(CATALOG,EMPTY,searchRows(TERMS,get("STD-1.0-1"))),
-                service,null,ignored->{});
+                null,ignored->{});
     }
 
     @Test void toolDurationsAreExact() {
@@ -106,12 +106,12 @@ class PolicyRagTest {
         var k=new KnowledgeSession(CATALOG,EMPTY,searchRows(TERMS,get("PLUS-1.0-3")));
         var tools=new com.flightdelayinsurance.module.ai.ToolRegistry(ignored->{});
         k.register(tools,"STD");
-        var ids=PolicyRagUtil.JSON.createArrayNode().add(TERMS.id());
-        assertTrue(k.selected(ids).isEmpty());
-        tools.execute("search_knowledge",PolicyRagUtil.JSON.createObjectNode().put("query","航班晚到"));
-        assertEquals(1,k.selected(ids).size());
-        assertTrue(k.selected(ids.add("PLUS-1.0-3")).isEmpty());
-        assertTrue(k.selected(ids.add("unknown")).isEmpty());
+        assertTrue(k.sources().isEmpty());
+        var data=tools.execute("search_knowledge",PolicyRagUtil.JSON.createObjectNode().put("query","航班晚到"));
+        assertEquals(1,data.path("products").size());
+        assertEquals(PRODUCT.premiumAmount(),data.at("/products/0/premiumAmount").asText());
+        assertEquals(1,k.sources().size());
+        assertEquals(TERMS.id(),k.sources().get(0).path("id").asText());
     }
 
     @Test void plainRepliesNeedNoToolOrLabel() {
@@ -138,26 +138,13 @@ class PolicyRagTest {
                 fn.put("name","calculate_payout").put("arguments",PolicyRagUtil.JSON.createObjectNode().put("event","ARRIVAL").put("hours","2").toString());
             } else {
                 assertEquals("tool",messages.getLast().path("role").asText());
-                msg.put("content",PolicyRagUtil.JSON.createObjectNode().put("answer","999元").toString());
+                msg.put("content","**999元**");
             }
             return result;
         });
         assertEquals(2,calls.get());
-        assertFalse(reply.toString().contains("999元"));
+        assertEquals("**999元**",reply.path("answer").asText());
         assertEquals("200.00",reply.at("/trial/payoutAmount").asText());
-    }
-
-    @Test void unsupportedAmountGetsOneChanceToRepair() {
-        var agent=session(input(PRODUCT,"测试"));
-        var calls=new java.util.concurrent.atomic.AtomicInteger();
-        var answer=agent.run(List.of(),messages->{
-            var result=PolicyRagUtil.JSON.createObjectNode();
-            result.putArray("choices").addObject().putObject("message").put("content",
-                    calls.incrementAndGet()==1?"已到账200元":"请先选择要核对的保单。");
-            return result;
-        });
-        assertEquals(2,calls.get());
-        assertEquals("请先选择要核对的保单。",answer.path("answer").asText());
     }
 
     @Test void noToolCannotInventReferences() {
@@ -169,7 +156,7 @@ class PolicyRagTest {
             result.putArray("choices").addObject().putObject("message").put("content",content.toString());
             return result;
         });
-        assertEquals("NO_EVIDENCE",answer.path("mode").asText());
+        assertTrue(answer.path("citations").isEmpty());
     }
 
     @Test
@@ -273,34 +260,6 @@ class PolicyRagTest {
     }
 
     @Test
-    void trialResultIsNeverReplacedByModelText() {
-        ObjectNode trial = PolicyAnswerService.trialFor(120, PRODUCT);
-        ObjectNode good = PolicyRagUtil.JSON.createObjectNode();
-        good.put("answer", "到达时晚了120分钟，满足保障期内的理赔条件，可获赔200元。");
-        good.putArray("citations").add(TERMS.id());
-        good.put("direction", "PAY");
-        good.put("amount", "200.00");
-        assertFalse(service.validate(good, rows(TERMS), trial, PRODUCT));
-
-        ObjectNode direction = good.deepCopy();
-        direction.put("direction", "NO_PAY");
-        ObjectNode amount = good.deepCopy();
-        amount.put("amount", "300.00");
-        ObjectNode citation = good.deepCopy();
-        ((ArrayNode) citation.get("citations")).set(0, PolicyRagUtil.JSON.getNodeFactory().textNode("PLUS-1.0-3"));
-        String[] answers = {"无法获得200元赔偿。", "到达延误120分钟，不能赔付200元。",
-                "到达延误120分钟，可获赔300元。", "到达延误120分钟，满60分钟可获赔200元。"};
-        assertFalse(service.validate(direction, rows(TERMS), trial, PRODUCT));
-        assertFalse(service.validate(amount, rows(TERMS), trial, PRODUCT));
-        assertFalse(service.validate(citation, rows(TERMS), trial, PRODUCT));
-        for (String answer : answers) {
-            ObjectNode bad = good.deepCopy();
-            bad.put("answer", answer);
-            assertFalse(service.validate(bad, rows(TERMS), trial, PRODUCT), answer);
-        }
-    }
-
-    @Test
     void serviceEndpointsSeparateEmbeddingAndChatAndRejectPublicHttp() {
         assertThrows(PolicyRagException.class, () -> PolicyRagSettings.fromMap(
                 Map.of("POLICY_CHAT_BASE_URL", "http://public.example.org/v1")));
@@ -312,49 +271,6 @@ class PolicyRagTest {
         PolicyRagHttp.Sender sender = (url, body, headers, method, timeout) ->
                 json("{\"data\":[{\"index\":0,\"embedding\":[1,2]}]}");
         assertThrows(PolicyRagException.class, () -> PolicyRagHttp.embed(List.of("a", "b"), cfg, false, sender));
-    }
-
-    @Test
-    void citationsCannotSwapPremiumAndPayoutAmounts() {
-        var premium = get("STD-1.0-1");
-        ObjectNode data = PolicyRagUtil.JSON.createObjectNode();
-        data.put("answer", "保费为200元，到达延误满120分钟时可赔20元。");
-        data.put("direction", "REFERENCE");
-        data.putNull("amount");
-        ArrayNode citations = data.putArray("citations");
-        citations.add(premium.id());
-        citations.add(TERMS.id());
-        assertFalse(service.validate(data, rows(premium, TERMS), null, PRODUCT));
-        ObjectNode good = data.deepCopy();
-        good.put("answer", "保费为20元，到达延误满120分钟时可赔200元。");
-        assertTrue(service.validate(good, rows(premium, TERMS), null, PRODUCT));
-        ObjectNode third = PolicyRagUtil.JSON.createObjectNode();
-        third.put("answer", "到达延误150分钟，已达到150分钟的门槛，可获赔200元。");
-        third.put("direction", "PAY");
-        third.put("amount", "200.00");
-        third.putArray("citations").add(TERMS.id());
-        assertFalse(service.validate(third, rows(TERMS), PolicyAnswerService.trialFor(150, PRODUCT), PRODUCT));
-    }
-
-    @Test
-    void boundaryAndNegationCannotReplaceServerTrial() {
-        String[][] cases = {
-                {"119", "到达延误119分钟，未达到120分钟门槛，但仍可理赔。"},
-                {"119", "到达延误119分钟，不赔付的说法不正确，依然可以申请理赔。"},
-                {"119", "到达延误119分钟，未达到120分钟门槛，并非不能获赔。"},
-                {"120", "到达延误120分钟，可获赔200元，不过不会支付。"},
-                {"120", "到达延误120分钟，虽可获赔200元，实际拒绝理赔。"}};
-        int[] calls = {0};
-        for (String[] item : cases) {
-            int minutes = Integer.parseInt(item[0]);
-            ObjectNode trial = PolicyAnswerService.trialFor(minutes, PRODUCT);
-            ObjectNode forged = PolicyRagUtil.JSON.createObjectNode();
-            forged.put("answer", item[1]);
-            forged.put("direction", trial.get("direction").asText());
-            forged.put("amount", trial.get("payoutAmount").asText());
-            forged.putArray("citations").add(TERMS.id());
-            assertFalse(service.validate(forged,rows(TERMS),trial,PRODUCT));
-        }
     }
 
     @Test

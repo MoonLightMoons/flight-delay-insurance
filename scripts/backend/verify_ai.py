@@ -86,11 +86,11 @@ def products(api):
             assert reply['citations'] and Decimal(reply['trial']['payoutAmount']) == expected, q
         print('通过', item['productCode'], '三项边界')
     assert {'BASIC','STD','PLUS'} <= tested
-    for question, mode in [('保费多少钱？','GROUNDED_GENERATION'), ('北京明天天气怎么样？','NO_EVIDENCE')]:
+    for question, mode in [('保费多少钱？','GROUNDED_GENERATION'), ('北京明天天气怎么样？','DIRECT')]:
         r = api('policy-questions', {'question': question,'productId': item['productId']})
         if mode == 'GROUNDED_GENERATION':
-            assert r['mode'] in ('GROUNDED_GENERATION','CITED_EXTRACT') and r['citations'], question
-            assert f"{Decimal(item['premiumAmount']):g}".split('.')[0] + '元' in r['answer'], question
+            assert r['mode'] == 'GROUNDED_GENERATION' and r['citations'], question
+            assert f"{Decimal(item['premiumAmount']):g}".split('.')[0] + '元' in r['answer'].replace(' ', '').replace('**',''), question
         else:
             assert r['mode'] == mode and not r['citations'], question
         print('通过', r['mode'])
@@ -104,16 +104,16 @@ def history(people):
             q = {'policyId': person['示例保单号'], 'question': '这张保单已经赔付了吗？'}
             reply = api('policy-questions', q)
             assert reply['citations'] and 'trial' not in reply
-            amount = api('ai/chat', dict(q, topic='policy', question='我的理赔金额是多少？'))[-1]['result']['answer']
+            amount = api('ai/chat', dict(q, topic='policy', question='我的理赔金额是多少？'))[-1]['result']['claimRecord']
             if claim['status'] == 'PAID':
                 assert claim['payoutAmount'] in amount and '入账流水' in amount
             elif claim['status'] == 'REJECTED':
                 assert '拒赔' in amount
             if claim['status'] == 'PAID':
-                assert '已赔付' in reply['answer'] and claim['payoutAmount'] in reply['answer'] and '入账流水' in reply['answer']
+                assert '已赔付' in reply['claimRecord'] and claim['payoutAmount'] in reply['claimRecord'] and '入账流水' in reply['claimRecord']
                 cancellations += int(claim['reasonCode'] == 'CANCELLATION')
             elif claim['status'] == 'REJECTED':
-                assert '拒赔' in reply['answer']
+                assert '拒赔' in reply['claimRecord']
             if i == 0:
                 try:
                     api('policy-questions', dict(q, policyId=people[1]['示例保单号']))
@@ -132,7 +132,8 @@ def casual_turn(api, topic, **scope):
     assert not reply.get('citations') and not reply.get('warnings'), topic
     assert reply.get('mode', reply.get('status')) in ('DIRECT', 'SUCCESS'), topic
     assert reply['answer'].strip() and '资料不足' not in reply['answer'], topic
-    print('通过普通对话', topic)
+    assert ''.join(e.get('delta','') for e in events) == reply['answer'], topic
+    print('通过普通对话和流式正文', topic)
 
 
 def chat_regression(accounts):
@@ -149,7 +150,7 @@ def chat_regression(accounts):
             # SQL 别名、执行顺序由模型决定。分别核验数据库结果和最终回答。
             values = [value for report in result['results'] for row in report['rows']
                       for value in row.values() if type(value) in (int, float)]
-            answer = result['answer'].replace(',', '').replace(' ', '')
+            answer = result['answer'].replace(',', '').replace(' ', '').replace('**','')
             if expected:
                 assert expected in values and str(expected) in answer, question
             else:
@@ -181,7 +182,8 @@ def chat_regression(accounts):
             if 'trial' in reply:
                 assert Decimal(reply['trial']['payoutAmount']) == amount
             else:
-                assert question == '为什么？' and '200元' in reply['answer'] and '120分钟' in reply['answer']
+                text = ''.join(reply['answer'].split()).replace('**', '')
+                assert question == '为什么？' and '200元' in text and '120分钟' in text, question
                 assert 'STD-1.0-3' in {c['id'] for c in reply['citations']}
             previous = events[-1]['previous']
         other = next(p for p in items if p['productCode'] != 'STD')

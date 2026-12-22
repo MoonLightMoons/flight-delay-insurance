@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import com.flightdelayinsurance.module.ai.ModelStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelStreamTest {
@@ -13,16 +14,16 @@ class ModelStreamTest {
     private final List<Object> events = new ArrayList<>();
     private final ModelStream stream = new ModelStream(json, events::add);
 
-    @Test void onlyPublishesAnswerAndHandlesSplitEscapes() throws Exception {
+    @Test void onlyPublishesMarkdownAndSkipsReasoning() throws Exception {
         StringBuilder input = new StringBuilder();
-        for (var text : List.of("{\"ans", "wer\":\"第一行\\", "n下一行\",\"status\":\"SUCCESS\"}")) {
+        for (var text : List.of("**第一行**", "\n下一行")) {
             var root = json.createObjectNode();
             root.putArray("choices").addObject().putObject("delta").put("content",text).put("reasoning_content","internal");
             input.append("data: ").append(root).append("\n\n");
         }
         input.append("data: [DONE]\n");
         stream.read(new ByteArrayInputStream(input.toString().getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(Map.of("delta","第一行"),Map.of("delta","\n下一行")),events);
+        assertEquals(List.of(Map.of("delta","**第一行**"),Map.of("delta","\n下一行")),events);
     }
 
     @Test void acceptsFurtherToolCalls() throws Exception {

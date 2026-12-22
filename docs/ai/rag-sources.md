@@ -29,9 +29,9 @@ flowchart TD
     I --> H
     H -->|试算或本人记录| J[核定保障时间、金额和入账]
     J --> H
-    H -->|结束| N{校验引用和金额}
-    N -->|通过| O[展示答案和来源]
-    N -->|不符| P[展示审核原文或拒答]
+    H -->|回复| O[模型原文流式展示]
+    I --> P[可展开的相关资料]
+    J --> Q[独立的理赔和试算凭证]
 ```
 
 ### 2.1　分片与全量重建
@@ -51,7 +51,7 @@ flowchart TD
 
 ### 2.3　模型和规则
 
-[统一工具循环](agent-loop.md)保留对话模型和程序各自的职责。条款问答核对引用、数字、单位、时长、互斥与免责条件，生成未通过时可直接显示审核原文。没有可核实材料时提示补充或拒答。旅客没有 SQL 工具。理赔和试算的金额由 Java 给出，模型无法改变保单或发起支付。
+[统一工具循环](agent-loop.md)允许模型自主选择检索范围与工具顺序。检索工具向模型提供命中片段和对应版本的审核产品参数。相关资料来自实际工具调用，正文由模型撰写。后端保留来源、版本和保单归属检查，未按句核对模型回复。旅客没有 SQL 工具。理赔和试算凭证由 Java 给出，模型无法改变保单或发起支付。
 
 ## 3　问答接口与业务数据
 
@@ -65,7 +65,7 @@ flowchart TD
 
 [后端控制器](../../backend/src/main/java/com/flightdelayinsurance/module/policy/demo/PolicyController.java)从 MySQL 取业务事实，只将审核所需字段交给同一后端进程内的[条款问答服务](../../backend/src/main/java/com/flightdelayinsurance/module/policy/rag/PolicyQuestionService.java)。保单号、旅客、钱包、资金池和数据库凭据均不加入模型提示。用户输入会交给所配置的服务，问题中应避免个人信息。到达事件时间须落在保障起止的左闭右开区间，已有保单同时核对状态与实际到达延误。取消、改降和关键记录缺失时展示相应条文和核验提示。理赔模块负责案件处理与申诉，试算不改变业务状态。
 
-成功响应 data 含 answer、mode 和 citations，有业务事实时附 context，有试算时附 trial。引用含 id、title、version、article、body、kind、url、sha256 和 score。模拟条款的 url 指向清单内同名 id，公开资料链接原文。400 表示输入错误，404 表示无记录或无权读取，429 表示请求过多，503 表示服务不可用。
+成功响应 data 含 answer、mode 和 citations，有理赔记录时附 claimRecord，有试算时附 trials 和最后一次 trial。引用含 id、title、version、article、body、kind、url、sha256 和 score。模拟条款的 url 指向清单内同名 id，公开资料链接原文。400 表示输入错误，404 表示无记录或无权读取，429 表示请求过多，503 表示服务不可用。
 
 ## 4　时长识别和回归核验
 

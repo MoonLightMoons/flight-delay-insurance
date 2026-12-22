@@ -52,8 +52,9 @@ def replay(group):
                                    trial=result.get('trial', {}).get('payoutAmount'),
                                    charts=[c['type'] for c in result.get('charts', [])])
                         if tag.startswith('本人'):
-                            row['matches'] = (claim['payoutAmount'] in answer and '入账流水' in answer
-                                              if claim['status'] == 'PAID' else '拒赔' in answer)
+                            record = result.get('claimRecord', '')
+                            row['matches'] = (claim['payoutAmount'] in record and '入账流水' in record
+                                              if claim['status'] == 'PAID' else '拒赔' in record)
                         if person is None:
                             row['answer'] = answer
                     except HTTPError as e:

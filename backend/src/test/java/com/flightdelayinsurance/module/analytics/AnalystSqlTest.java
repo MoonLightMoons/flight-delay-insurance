@@ -49,16 +49,6 @@ class AnalystSqlTest {
         assertThrows(BusinessException.class,()->parse("WITH r AS (SELECT total FROM v_analytics_rollup) SELECT total FROM passenger"));
         assertThrows(BusinessException.class,()->parse(BASE.replace("SUM","unsupported")));
     }
-    @Test void amountsNeedEvidence() {
-        var refs=AgentTools.JSON.createArrayNode();
-        refs.addObject().put("body","满足约定后赔200元");
-        List<Map<String,Object>> reports=List.of(Map.of("dataSource","SIMULATED",
-                "rows",List.of(Map.of("total_premium",133560,"premium_count",6678))));
-        assertTrue(AgentFacts.amountsSupported("赔200元，本月总保费133,560元",reports,refs));
-        assertFalse(AgentFacts.amountsSupported("保费6678元",reports,refs));
-        assertFalse(AgentFacts.amountsSupported("保费133560元",List.of(),refs));
-    }
-
     @Test void airportCodesUseAuthorizedDailyProjection() {
         var plan=parse("SELECT SUM(total) AS n FROM v_analytics_rollup_routes WHERE origin_code='ATL' AND destination_code='MIA'").plan();
         assertTrue(plan.sql().contains("FROM v_analytics_rollup WHERE grain='D'"));

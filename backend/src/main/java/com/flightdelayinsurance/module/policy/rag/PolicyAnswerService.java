@@ -14,36 +14,13 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.HashSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-/** 航延险条款问答：召回证据、范围与主题校验、规则试算、可选模型解释与服务端输出核验。 */
+/** 航延险条款问答：产品快照匹配、规则试算与独立业务记录。 */
 public class PolicyAnswerService {
     private static final ObjectMapper JSON = PolicyRagUtil.JSON;
     private static final String NO_EVIDENCE_ANSWER = "当前资料不足以回答这个问题，请核对产品版本或联系人工。";
-    private static final String WS_CHARS =
-            "\\t\\n\\u000B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF";
-    private static final String WS = "[" + WS_CHARS + "]";
-
-    private static final Pattern ANSWER_FORBIDDEN = Pattern.compile("[?？]|\\b(?:PAY|NO_PAY|REFERENCE|amount)\\b"
-            + "|https?:|[<>【】\\[\\]]|[一二三四五六七八九十百千万两]+" + WS + "*(元|分钟|小时)"
-            + "|已(向|到账|赔付|扣)|一定赔|保证赔|[+\\-−]\\d");
-    private static final Pattern NUMERIC = Pattern.compile(
-            "(\\d+(?:\\.\\d+)?)" + WS + "*(分钟|元|小时|天|%|倍|折|秒)?");
-    private static final Pattern FEE = Pattern.compile("保费[^\\d。，,]{0,6}(\\d+(?:\\.\\d+)?)" + WS + "*元");
-    private static final Pattern PAYOUT = Pattern.compile(
-            "(?:获赔|赔付|给付|赔)[^\\d。，,]{0,5}(\\d+(?:\\.\\d+)?)" + WS + "*元");
-    private static final Pattern PUBLIC_FORBIDDEN = Pattern.compile(
-            "一定赔|保险应赔|必须赔|直接赔|即可获赔|自动赔|至少30分钟|不必通知|达到15分钟");
-    private static final Pattern CHECK_CN02 = Pattern.compile("货邮.*不适用|不适用.*货邮");
-    private static final Pattern CHECK_CN03 = Pattern.compile("到港.*超过15分钟|超过15分钟.*到港");
-    private static final Pattern CHECK_US259 = Pattern.compile("承运人.*获悉.*30分钟内.*通知");
-    private static final Pattern CHECK_CPIC03 = Pattern.compile("连续.*约定.*时长");
     private static final DateTimeFormatter SHANGHAI_TIME = DateTimeFormatter.ofPattern("yyyy/M/d HH:mm:ss",
             Locale.CHINA);
 
@@ -57,7 +34,7 @@ public class PolicyAnswerService {
     }
 
     public ObjectNode answer(JsonNode input) {
-        return answer(input,List.of(),ignored->{},null);
+        return answer(input,List.of(),null,null);
     }
 
     ObjectNode answer(JsonNode input,List<String> history,java.util.function.Consumer<Object> send,
@@ -65,8 +42,8 @@ public class PolicyAnswerService {
         ObjectNode in=normalizeInput(input);
         var product=matchReview(in);
         if (product==null || !settings.chatConfigured()) return noEvidence();
-        var agent=new PolicyAgent(in,product,catalog,new KnowledgeSession(catalog,settings,search),this,queries,send);
-        return agent.run(history, messages -> OpenAiPolicyGenerator.complete(settings,messages,agent.tools.definitions()));
+        var agent=new PolicyAgent(in,product,catalog,new KnowledgeSession(catalog,settings,search),queries,send==null?ignored->{}:send);
+        return agent.run(history, messages -> OpenAiPolicyGenerator.complete(settings,messages,agent.tools.definitions(),send));
     }
 
     static String claimAnswer(JsonNode claim) {
@@ -90,119 +67,6 @@ public class PolicyAnswerService {
         trial.put("direction", pay ? "PAY" : "NO_PAY");
         trial.put("payoutAmount", pay ? product.payoutAmount() : "0.00");
         return trial;
-    }
-
-    /** 对话输出只能做条款解释：核对引用集合、方向、金额、数字与各条约束。 */
-    public boolean validate(JsonNode data, List<PolicyRagRow> rows, ObjectNode trial,
-            PolicyClauseCatalog.ReviewProduct product) {
-        if (trial != null || data == null || !data.isObject() || data.get("answer") == null
-                || !data.get("answer").isTextual() || data.get("citations") == null
-                || !data.get("citations").isArray() || rows.isEmpty())
-            return false;
-        String a = PolicyRagUtil.jsTrim(PolicyRagUtil.nfkc(data.get("answer").asText()));
-        JsonNode citationNodes = data.get("citations");
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (JsonNode citation : citationNodes) {
-            if (!citation.isTextual()) return false;
-            ids.add(citation.asText());
-        }
-        if (ids.size() != rows.size() || citationNodes.size() != rows.size()
-                || rows.stream().anyMatch(e -> !ids.contains(e.id())))
-            return false;
-        if (a.isEmpty() || a.length() > 420 || ANSWER_FORBIDDEN.matcher(a).find()) return false;
-        if (catalog.review().stream().anyMatch(r -> a.contains(r.productName())
-                && !r.productCode().equals(product.productCode())))
-            return false;
-        StringBuilder factsBuilder = new StringBuilder();
-        for (PolicyRagRow row : rows) {
-            if (factsBuilder.length() > 0) factsBuilder.append(' ');
-            factsBuilder.append(row.body());
-        }
-        Set<String> factNumbers = new HashSet<>(numeric(factsBuilder.toString()));
-        for (String value : numeric(a)) if (!factNumbers.contains(value)) return false;
-        if (!data.has("direction") || !data.get("direction").isTextual()
-                || !"REFERENCE".equals(data.get("direction").asText()))
-            return false;
-        if (!data.has("amount") || !data.get("amount").isNull()) return false;
-        Matcher fee = FEE.matcher(a);
-        while (fee.find())
-            if (new BigDecimal(fee.group(1)).compareTo(new BigDecimal(product.premiumAmount())) != 0)
-                return false;
-        Matcher payout = PAYOUT.matcher(a);
-        while (payout.find()) {
-            BigDecimal value = new BigDecimal(payout.group(1));
-            if (value.compareTo(new BigDecimal(product.payoutAmount())) != 0
-                    && value.compareTo(new BigDecimal(product.cancellationAmount())) != 0)
-                return false;
-        }
-        for (PolicyRagRow row : rows) {
-            PolicyClauseCatalog.ClauseEntry entry = row.entry();
-            if ("PUBLIC".equals(entry.kind())) {
-                // 公开材料保留原文要点，禁止将通知时限转换成给付责任。
-                if (PUBLIC_FORBIDDEN.matcher(a).find()) return false;
-                Pattern check = switch (entry.id()) {
-                    case "CN-02" -> CHECK_CN02;
-                    case "CN-03" -> CHECK_CN03;
-                    case "US-259" -> CHECK_US259;
-                    case "CPIC-03" -> CHECK_CPIC03;
-                    default -> null;
-                };
-                if ((check == null || !check.matcher(a).find())
-                        && !a.contains(PolicyRagUtil.nfkc(entry.body())))
-                    return false;
-                continue;
-            }
-            String article = entry.id().substring(entry.id().lastIndexOf('-') + 1);
-            switch (article) {
-                case "1" -> {
-                    if (!a.contains("保费") || !a.contains(shortAmount(product.premiumAmount()) + "元")
-                            || Pattern.compile("免费|免收|不收").matcher(a).find())
-                        return false;
-                }
-                case "2" -> {
-                    if (!a.contains(product.cutoffMinutes() + "分钟")
-                            || !Pattern.compile("起飞前").matcher(a).find()
-                            || !Pattern.compile("截止|提前").matcher(a).find()
-                            || Pattern.compile("截止后可|到点可|含截止").matcher(a).find())
-                        return false;
-                }
-                case "3" -> {
-                    if (!a.contains("到达") || !a.contains(product.delayThresholdMinutes() + "分钟")
-                            || !a.contains(shortAmount(product.payoutAmount()) + "元")
-                            || !Pattern.compile("满|达到|至少").matcher(a).find()
-                            || Pattern.compile("未满.{0,8}可赔|不到.{0,8}可赔|超过|大于|[未不无拒].{0,4}赔.{0,4}\\d+元")
-                                    .matcher(a).find())
-                        return false;
-                }
-                case "4" -> {
-                    if (!Pattern.compile("取消").matcher(a).find()
-                            || !Pattern.compile("不叠加|不能叠加|不可叠加|只赔一次|最多赔付一次").matcher(a).find()
-                            || !a.contains(shortAmount(product.cancellationAmount()) + "元")
-                            || Pattern.compile("无法获|取消.{0,6}不赔|可以叠加|可同时赔").matcher(a).find())
-                        return false;
-                }
-                case "5" -> {
-                    if (!Pattern.compile("改降").matcher(a).find() || !Pattern.compile("人工").matcher(a).find()
-                            || !Pattern.compile("退票.{0,4}不赔").matcher(a).find())
-                        return false;
-                }
-                case "6" -> {
-                    if (!a.contains(product.coverageHours() + "小时")
-                            || !Pattern.compile("起飞后").matcher(a).find()
-                            || !Pattern.compile("生效").matcher(a).find()
-                            || Pattern.compile("包含终点|含截止").matcher(a).find())
-                        return false;
-                }
-                case "7" -> {
-                    if (!Pattern.compile("同一航班|同一班").matcher(a).find()
-                            || !Pattern.compile("仅能|只能|不得重复|不能重复|禁止重复").matcher(a).find())
-                        return false;
-                }
-                default -> {
-                }
-            }
-        }
-        return true;
     }
 
     private ObjectNode normalizeInput(JsonNode input) {
@@ -341,16 +205,6 @@ public class PolicyAnswerService {
 
     static String shortAmount(String value) {
         return value.replaceFirst("\\.00$", "");
-    }
-
-    static List<String> numeric(String text) {
-        List<String> values = new ArrayList<>();
-        Matcher matcher = NUMERIC.matcher(text);
-        while (matcher.find()) {
-            String number = new BigDecimal(matcher.group(1)).stripTrailingZeros().toPlainString();
-            values.add(number + (matcher.group(2) == null ? "" : matcher.group(2)));
-        }
-        return values;
     }
 
     static String text(JsonNode node, String field) {

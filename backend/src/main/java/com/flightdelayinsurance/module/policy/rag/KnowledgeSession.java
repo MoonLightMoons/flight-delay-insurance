@@ -20,7 +20,7 @@ public final class KnowledgeSession {
     }
 
     public void register(ToolRegistry tools, String bound) {
-        tools.add("search_knowledge","检索审核条款和公开材料。引用返回的 id。审核产品 "
+        tools.add("search_knowledge","检索审核条款和公开材料。产品参数来自审核快照，条文依据来自匹配片段。审核产品 "
                 +catalog.review().stream().map(p->p.productCode()+" "+p.productName()+" v"+p.termsVersion()).toList(),
                 Map.of("query","具体检索主题，不含个人标识","product","产品代号，ALL 表示比较所有产品",
                         "scope","sim 保险条款，public 公共材料，mixed 两者"),
@@ -44,19 +44,23 @@ public final class KnowledgeSession {
                         if ("public".equals(scope)) break;
                     }
                     evidence.putAll(hits);
-                    return PolicyAnswerService.citations(List.copyOf(hits.values()));
+                    var data=PolicyRagUtil.JSON.createObjectNode();
+                    data.put("rowCount",hits.size());
+                    data.set("passages",PolicyAnswerService.citations(List.copyOf(hits.values())));
+                    if (!"public".equals(scope)) {
+                        var products=data.putArray("products");
+                        for (var p:catalog.review()) {
+                            if (hits.values().stream().anyMatch(r -> p.productCode().equals(r.entry().productCode())
+                                    && p.termsVersion().equals(r.entry().version())))
+                                products.add(PolicyRagUtil.JSON.<JsonNode>valueToTree(p));
+                        }
+                    }
+                    return data;
                 });
     }
 
-    List<PolicyRagRow> selected(JsonNode ids) {
-        if (!ids.isArray()) return List.of();
-        var selected=new LinkedHashSet<PolicyRagRow>();
-        for (JsonNode id:ids) {
-            var row=evidence.get(id.asText());
-            if (row==null || !selected.add(row)) return List.of();
-        }
-        return List.copyOf(selected);
+    /** 返回本次工具实际命中的审核材料，不从模型正文提取来源。 */
+    public ArrayNode sources() {
+        return PolicyAnswerService.citations(List.copyOf(evidence.values()));
     }
-
-    public ArrayNode citations(JsonNode ids) { return PolicyAnswerService.citations(selected(ids)); }
 }
