@@ -32,10 +32,7 @@ import static org.mockito.Mockito.when;
 /** 自然语言入口的闭环回归：真实 HTTP 往返 + 工具调用 + 服务端统计事实与图表生成。 */
 class AnalyticsAgentFlowTest {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String GOOD_ANSWER = """
-            {"status":"SUCCESS","answer":"2025-01-01 至 2025-02-01 共返回 1 行，AA 准点率 81.3%",
-             "clarification":null,"chartType":"BAR","categoryKey":"carrierCode","valueKey":"onTimeRate"}
-            """;
+    private static final String GOOD_ANSWER = "AA 准点率 81.3%";
     private HttpServer server;
     private final AtomicInteger chats = new AtomicInteger();
     private final List<JsonNode> requests = new ArrayList<>();
@@ -85,6 +82,57 @@ class AnalyticsAgentFlowTest {
     }
 
     @Test
+    void passesAllTwentyFourMonthlyRowsBackToModel() throws Exception {
+        var queries = mock(AnalyticsQueries.class);
+        when(queries.configured()).thenReturn(true);
+        var data = new java.util.LinkedHashMap<>(onTimeData());
+        var rows = java.util.stream.IntStream.range(0, 24).mapToObj(i ->
+                java.util.Map.of("period", java.time.YearMonth.of(2024, 1).plusMonths(i).toString(),
+                        "onTimeRate", 0.81)).toList();
+        data.put("rows", rows);
+        data.put("rowCount", 24);
+        when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(data);
+        service(queries).ask("按月统计准点率", "AUTO");
+        var feedback = JSON.readTree(requests.get(1).path("messages").path(3).path("content").asText());
+        assertEquals(24, feedback.path("rows").size());
+        assertEquals("2025-12", feedback.path("rows").path(23).path("period").asText());
+    }
+
+    @Test
+    void chartsExactAmountTextWithoutChangingOriginalRows() {
+        var rows = java.util.List.of(java.util.Map.<String,Object>of("productCode", "STD", "maxPayoutAmount", "6800.00"));
+        var chart = AgentChart.build(AnalystSql.MONEY, rows, AnalyticsQueries.columns(rows), "BAR", null, null);
+        assertEquals("BAR", chart.path("type").asText());
+        assertEquals("CNY", chart.path("unit").asText());
+        assertEquals(6800, chart.path("series").path(0).path("value").asInt());
+        assertEquals("6800.00", rows.getFirst().get("maxPayoutAmount"));
+    }
+
+    @Test
+    void nonAdminCannotDispatchSqlEvenWhenModelRequestsIt() {
+        var queries = mock(AnalyticsQueries.class);
+        when(queries.configured()).thenReturn(true);
+        stubTool = AnalystSql.NAME;
+        stubArguments = JSON.createObjectNode().put("sql", "SELECT product_code, MAX(payout_amount) FROM v_analytics_settlement_product_daily "
+            + "WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01' GROUP BY product_code").toString();
+        service(queries).ask("产品日赔款峰值", "AUTO", false);
+        org.mockito.Mockito.verify(queries, org.mockito.Mockito.never()).analyst(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void bindsDatesAndRestrictsSqlGrammar() {
+        String sql = "SELECT product_code, MAX(payout_amount) FROM v_analytics_settlement_product_daily "
+                + "WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01' GROUP BY product_code";
+        var query = AnalystSql.parse(JSON.createObjectNode().put("sql", sql));
+        assertTrue(query.plan().sql().contains("max("));
+        assertEquals("2025-12-01", query.plan().params().getFirst());
+        assertTrue(query.plan().sql().contains("`settled_on` >= ?"));
+        for (var invalid : java.util.List.of(sql + ";", sql.replace("2025-12", "2025-13"),
+                sql.replace("product_code", "other"), sql.replace("MAX", "UNKNOWN")))
+            assertThrows(BusinessException.class, () -> AnalystSql.parse(JSON.createObjectNode().put("sql", invalid)));
+    }
+
+    @Test
     void runsToolCallAndReturnsModelAnalysisBesideServerFacts() {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
@@ -115,7 +163,7 @@ class AnalyticsAgentFlowTest {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(onTimeData());
-        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"AA 准点率为 95.5%\",\"direction\":\"none\"}";
+        finalAnswer = "AA 准点率为 95.5%";
 
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
@@ -130,13 +178,13 @@ class AnalyticsAgentFlowTest {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(onTimeData());
-        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"\"}";
+        finalAnswer = "";
 
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
         assertEquals("", reply.path("answer").asText());
         assertEquals(1, reply.path("facts").size());
-        assertTrue(reply.path("warnings").toString().contains("模型未给出分析"));
+        assertTrue(reply.path("warnings").toString().contains("模型没有生成正文"));
     }
 
     @Test
@@ -151,38 +199,35 @@ class AnalyticsAgentFlowTest {
     }
 
     @Test
-    void failedToolNeverLeaksModelStatistics() {
+    void failedToolKeepsErrorSeparateFromText() {
         stubTool = ReportSql.CASH;
         stubArguments = "{\"dateFrom\":\"2025-01-01\",\"dateTo\":\"2025-02-01\"}";
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.CASH), anyMap()))
                 .thenThrow(new BusinessException(HttpStatus.BAD_REQUEST, "仅支持 CNY"));
-        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"赔付比 45.6%，涉及 1234 笔\"}";
+        finalAnswer = "赔付比 45.6%，涉及 1234 笔";
 
         ObjectNode reply = service(queries).ask("结算赔付比", "AUTO");
 
         assertEquals("NEED_CLARIFICATION", reply.path("status").asText());
-        assertFalse(reply.path("answer").asText().contains("45.6"));
-        assertFalse(reply.path("answer").asText().contains("1234"));
+        assertEquals(finalAnswer,reply.path("answer").asText());
         assertEquals(0, reply.path("facts").size());
         assertEquals("AMBIGUOUS", reply.path("toolCalls").path(0).path("errorType").asText());
-        // 模型可以再试一次，但失败后仍不得把它的数字带进回答。
         assertEquals(2, chats.get());
     }
 
     @Test
-    void emptyResultExplainsWithoutAnyNumbers() {
+    void emptyResultKeepsTextWithoutInventingRows() {
         AnalyticsQueries queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap())).thenReturn(emptyData());
-        finalAnswer = "{\"status\":\"SUCCESS\",\"answer\":\"AA 准点率 0%\"}";
+        finalAnswer = "AA 准点率 0%";
 
         ObjectNode reply = service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
 
         assertEquals("NEED_CLARIFICATION", reply.path("status").asText());
-        assertTrue(reply.path("answer").asText().contains("没有匹配"));
-        assertFalse(reply.path("answer").asText().matches(".*\\d.*"));
+        assertEquals(finalAnswer,reply.path("answer").asText());
         assertEquals(0, reply.path("rowCount").asInt());
     }
 
@@ -193,9 +238,9 @@ class AnalyticsAgentFlowTest {
         when(queries.execute(eq(ReportSql.ON_TIME), anyMap()))
                 .thenThrow(new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "从库不可用"));
 
-        BusinessException error = assertThrows(BusinessException.class,
-                () -> service(queries).ask("2025 年 1 月各航司准点率", "AUTO"));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatus());
+        var reply=service(queries).ask("2025 年 1 月各航司准点率", "AUTO");
+        assertEquals("SERVICE",reply.at("/toolCalls/0/errorType").asText());
+        assertTrue(reply.path("results").isEmpty());
         assertEquals(2, chats.get());
     }
 

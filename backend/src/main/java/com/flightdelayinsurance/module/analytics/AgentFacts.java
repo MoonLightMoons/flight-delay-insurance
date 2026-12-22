@@ -18,10 +18,6 @@ final class AgentFacts {
             "causeType", "flightNumber", "date", "airline");
     private static final List<String> COUNT_KEYS = List.of("eligibleFlights", "totalFlights", "delayedFlights");
 
-    private AgentFacts() {
-    }
-
-    /** 只有实际返回行的结果才能支撑统计结论。 */
     static boolean hasRows(Map<String, Object> data) {
         return data.get("rowCount") instanceof Number number && number.intValue() > 0;
     }
@@ -43,7 +39,9 @@ final class AgentFacts {
             for (Map.Entry<String, Object> entry : row.entrySet()) {
                 String key = entry.getKey();
                 String label = name(labels, key);
-                if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share")) {
+                if ("flightCount".equals(key)) {
+                    metrics.add(label + " " + entry.getValue() + " 班");
+                } else if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share")) {
                     Double ratio = decimal(entry.getValue());
                     if (ratio != null) metrics.add(label + " " + percent(ratio));
                 } else if (COUNT_KEYS.contains(key)) {
@@ -57,11 +55,13 @@ final class AgentFacts {
                     if (amount != null) metrics.add(label + " " + money(amount));
                 }
             }
+            if (metrics.isEmpty() && (AnalystSql.NAME.equals(data.get("tool")) || AnalystSql.MONEY.equals(data.get("tool"))))
+                row.forEach((key,value)-> { if (value!=null) metrics.add(key+" "+value); });
             if (metrics.isEmpty()) continue;
             String category = category(row);
             out.add((i == 0 ? prefix : "") + (category == null ? "" : category + "：") + String.join("，", metrics));
         }
-        if (ReportSql.CASH.equals(String.valueOf(data.get("tool"))) && !out.isEmpty())
+        if ((ReportSql.CASH.equals(data.get("tool")) || AnalystSql.MONEY.equals(data.get("tool"))) && !out.isEmpty())
             out.replaceAll(line -> line + "（模拟资金流水）");
         return out;
     }

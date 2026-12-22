@@ -156,25 +156,6 @@ class AnalyticsAgentTest {
     }
 
     @Test
-    void replyParserAcceptsFencesAndPlainText() {
-        ObjectNode parsed = AnalyticsAgentService.parseReply(
-                "```json\n{\"status\":\"NEED_CLARIFICATION\",\"answer\":\"请补充区间\"}\n```", JSON);
-        assertEquals("NEED_CLARIFICATION", parsed.path("status").asText());
-        ObjectNode plain = AnalyticsAgentService.parseReply("没有可用数据", JSON);
-        assertEquals("SUCCESS", plain.path("status").asText());
-        assertEquals("没有可用数据", plain.path("answer").asText());
-    }
-
-    @Test
-    void cashAnswerAlwaysCarriesSimulatedNotice() {
-        assertEquals("赔款 1 元（结算数据为模拟资金流水，并非 BTS 实测。）",
-                AnalyticsAgentService.cashDisclosure("赔款 1 元", ReportSql.CASH));
-        assertEquals("模拟资金流水：赔款 1 元",
-                AnalyticsAgentService.cashDisclosure("模拟资金流水：赔款 1 元", ReportSql.CASH));
-        assertEquals("准点率 81.3%", AnalyticsAgentService.cashDisclosure("准点率 81.3%", ReportSql.ON_TIME));
-    }
-
-    @Test
     void largeSeriesFallBackToTableWithoutSeries() {
         List<Map<String, Object>> rows = new java.util.ArrayList<>();
         for (int i = 0; i < 31; i++) rows.add(row("carrierCode", "C" + i, "onTimeRate", 0.5));
@@ -198,7 +179,7 @@ class AnalyticsAgentTest {
         env.put("analytics-agent.roles", "root");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
         env.put("analytics-agent.roles", "ADMIN");
-        env.put("analytics-agent.max-tool-calls", "6");
+        env.put("analytics-agent.max-tool-calls", "-1");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
     }
 

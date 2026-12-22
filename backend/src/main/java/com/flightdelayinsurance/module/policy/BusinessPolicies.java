@@ -91,4 +91,9 @@ public class BusinessPolicies {
     public ApiResponse<?> ask(@RequestAttribute Actor actor,@RequestBody PolicyInput.Question q) {
         return ApiResponse.success(questions.ask(PolicyInquiry.buildQuestion(json,mapper,policies,actor.passenger(),q)));
     }
+
+    public com.fasterxml.jackson.databind.JsonNode converse(Actor actor,PolicyInput.Question q,
+            java.util.List<String> history,java.util.function.Consumer<Object> send) {
+        return questions.ask(PolicyInquiry.buildQuestion(json,mapper,policies,actor.passenger(),q),history,send);
+    }
 }

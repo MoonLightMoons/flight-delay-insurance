@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AssistantChat from '../../components/AssistantChat.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { request } from '../../api/http'
@@ -131,6 +132,8 @@ async function openPolicy(row:Row){
   try{detail.value=await request<Policy>('/policies/'+row.policyId);activeTab.value='我的保单'}
   catch(e){problem.value=(e as Error).message}
 }
+const chatSource=computed(()=>activeTab.value==='我的保单'?{policyId:detail.value?.policyId}
+  :{productId:productId.value,flightId:activeTab.value==='投保'?flight.value?.flightId:undefined})
 async function ask(){
   if((!terms.value&&!previewQa.value)||asking.value||!input.value.trim())return
   reply.value=undefined;asking.value=true
@@ -252,13 +255,16 @@ async function ask(){
           <h2>条款问答</h2>
           <small v-if="previewQa">标准版 v1.0 · 课程示例 · {{ flight?.flightNo }} 模拟航班</small>
           <small v-else-if="terms">{{ activeTab==='我的保单'?'保单 #'+detail?.policyId+' 快照':'当前方案' }} · {{ terms.productName }} v{{ terms.termsVersion }}</small>
+          <AssistantChat v-if="isBusiness" topic="policy" :key="activeTab+JSON.stringify(chatSource)" :source="chatSource"
+            :prompts="[...(flight||detail?['结合这条航线的历史风险和保障条款，如何选择保险？']:[]),'三种保险有什么区别？','到达延误2小时赔吗','取消和延误能叠加吗','最晚什么时候能投保']"/>
+          <template v-else>
           <div class="chips"><button v-for="q in example" :key="q" @click="input=q;ask()" :disabled="asking">{{ q }}</button></div>
           <form @submit.prevent="ask"><input aria-label="条款问题" v-model="input" placeholder="输入条款问题" maxlength="160" :disabled="asking" @input="reply=undefined;turn++"/>
             <button class="primary" :disabled="asking||!input.trim()">提问</button></form>
           <div aria-live="polite">
             <p v-if="asking">正在查阅条款…</p>
             <div v-if="reply" class="reply">
-              <small>{{ mode[reply.mode] }}</small>
+              <small v-if="mode[reply.mode]">{{ mode[reply.mode] }}</small>
               <p v-if="reply.context" class="facts">{{ reply.context }}</p>
               <p>{{ reply.answer }}</p>
               <small v-if="reply.citations.length">引用依据 · {{ reply.citations.length }} 条</small>
@@ -270,6 +276,7 @@ async function ask(){
               </div>
             </div>
           </div>
+          </template>
         </div>
       </aside>
     </div>

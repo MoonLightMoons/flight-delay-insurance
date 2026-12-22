@@ -1,5 +1,7 @@
 package com.flightdelayinsurance.module.analytics;
 
+import com.flightdelayinsurance.common.exception.BusinessException;
+import org.springframework.http.HttpStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -23,6 +25,10 @@ public class AnalyticsQueries {
             "delay-causes", ReportSql.CAUSES, "severe-weather-routes", ReportSql.WEATHER,
             "settlement-ratios", ReportSql.CASH);
     private static final Map<String, String> LABELS = Map.ofEntries(
+            Map.entry("flightCount", "航班架次"), Map.entry("maxPayoutAmount", "单日最高赔款"), Map.entry("maxPremiumAmount", "单日最高保费"),
+            Map.entry("minPayoutAmount", "单日最低赔款"), Map.entry("minPremiumAmount", "单日最低保费"),
+            Map.entry("avgPayoutAmount", "有记录日期的日均赔款"), Map.entry("avgPremiumAmount", "有记录日期的日均保费"),
+            Map.entry("sumPayoutAmount", "累计赔款"), Map.entry("sumPremiumAmount", "累计保费"),
             Map.entry("productCode", "产品代码"), Map.entry("weatherMinutes", "天气延误总分钟数"),
             Map.entry("route", "航线"), Map.entry("totalFlights", "航班总数"),
             Map.entry("eligibleFlights", "有效样本"), Map.entry("delayRate", "到达延误率"),
@@ -71,15 +77,51 @@ public class AnalyticsQueries {
         return new ReportSql(parameters).plan(tool,useRollup,false);
     }
 
+    public Object routeRisk(Map<String,String> params) {
+        return execute(ReportSql.RISK,params).get("rows");
+    }
+
     Map<String, Object> execute(String tool, Map<String, String> q) {
         return execute(tool,q,false);
     }
 
     Map<String,Object> execute(String tool, Map<String,String> q, boolean interactive) {
         ReportSql.Plan plan = new ReportSql(q).plan(tool,useRollup,interactive);
+        return executePlan(tool, q, plan);
+    }
+
+    Map<String,Object> analyst(AnalystSql query) {
+        var params = query.parameters();
+        if (params.containsKey("operation")) {
+            var rows = query.metadata();
+            if (query.plan() != null) {
+                ReplicaReader.Data plan;
+                try {
+                    plan = read(AnalystSql.NAME, query.plan());
+                } catch (BusinessException ex) {
+                    if (ex.getStatus()!=HttpStatus.FORBIDDEN) throw ex;
+                    return Map.of("tool", AnalystSql.NAME, "parameters", params, "rows", List.of(),
+                            "rowCount", 0, "truncated", false, "columns", List.of(),
+                            "warnings", List.of(ex.getMessage()+"。如需统计可继续执行普通 SELECT。"));
+                }
+                rows = plan.rows().stream().map(row -> {
+                    Map<String,Object> access = new LinkedHashMap<>();
+                    for (String key : List.of("type","rows","filtered","key","Extra"))
+                        access.put(key,row.get(key));
+                    return access;
+                }).toList();
+            }
+            return Map.of("tool", AnalystSql.NAME, "parameters", params, "rows", rows,
+                    "rowCount", rows.size(), "truncated", false, "warnings", List.of(), "columns", rows.isEmpty() ? List.of() : columns(rows));
+        }
+        boolean money = params.containsKey("currency");
+        return executePlan(money ? AnalystSql.MONEY : AnalystSql.NAME, params, query.plan());
+    }
+
+    private Map<String, Object> executePlan(String tool, Map<String, String> q, ReportSql.Plan plan) {
         String queryId = UUID.randomUUID().toString();
         long start = System.nanoTime();
-        boolean cached=useRollup && RollupSql.supports(tool,q);
+        boolean cached=useRollup && !AnalystSql.MONEY.equals(tool) && RollupSql.supports(tool,q);
         var raw = cached ? cache.get(plan,()->read(tool,plan)) : read(tool,plan);
         var result = new LinkedHashMap<String, Object>();
         var warnings = new LinkedHashSet<String>();
@@ -102,14 +144,20 @@ public class AnalyticsQueries {
         result.put("queryId", queryId);
         result.put("tool", tool);
         result.put("parameters", q);
-        result.put("dataSource", ReportSql.CASH.equals(tool) ? "SIMULATED" : "BTS");
+        result.put("dataSource", ReportSql.CASH.equals(tool) || AnalystSql.MONEY.equals(tool) ? "SIMULATED" : "BTS");
         result.put("metricVersion", "v1");
         result.put("dataAsOf", raw.asOf());
         result.put("rowCount", rows.size());
         result.put("truncated", truncated);
         result.put("rows", rows);
         result.put("warnings", warnings);
-        result.put("columns", rows.isEmpty() ? List.of() : columns(rows));
+        List<Map<String,String>> fields = rows.isEmpty() ? List.of() : columns(rows);
+        if (!rows.isEmpty() && (AnalystSql.NAME.equals(tool) || AnalystSql.MONEY.equals(tool))) {
+            for (var field:fields)
+                if (rows.getFirst().get(field.get("key")) instanceof Number)
+                    field.put("type","number");
+        }
+        result.put("columns", fields);
         audit.info("分析请求 {} {} 区间 {} 到 {} 从库 {} 行 {} ms", queryId, tool, q.get("dateFrom"),
                 q.get("dateTo"), rows.size(), (System.nanoTime() - start) / 1000000);
         return result;

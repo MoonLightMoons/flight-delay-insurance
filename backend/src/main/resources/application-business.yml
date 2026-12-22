@@ -29,7 +29,7 @@ analytics-agent:
   key: ${AGENT_LLM_API_KEY:}
   model: ${AGENT_LLM_MODEL:}
   timeout-ms: ${AGENT_LLM_TIMEOUT_MS:20000}
-  max-tool-calls: ${AGENT_MAX_TOOL_CALLS:3}
+  max-tool-calls: ${AGENT_MAX_TOOL_CALLS:0}
   temperature: ${AGENT_LLM_TEMPERATURE:0}
   roles: ${AGENT_ROLES:ADMIN}
 backend:
