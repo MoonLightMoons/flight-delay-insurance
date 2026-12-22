@@ -37,7 +37,7 @@ import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
 /**
- * 精算分析的自然语言入口：模型只在六个只读工具内选择，参数经服务端收敛后交给固定 SQL 模板，
+ * 精算分析的自然语言入口：模型在当前角色授权的工具内选择，参数经服务端收敛后交给固定 SQL 模板，
  * 统计数值与图表由服务端确定性生成，模型负责引用这些数据做解释，不再对自然语言做正则核验。
  */
 @Service
@@ -51,7 +51,6 @@ public class AnalyticsAgentService {
     private static final String CLARIFY_HINT = "统计条件不完整或参数不被接受，请补充日期区间、统计对象与指标，"
             + "例如“2025 年各航司准点率”。";
     private static final String NO_DATA_HINT = "所选区间与筛选条件下没有匹配的历史航班记录，请调整日期区间或筛选条件。";
-    private static final int CONTEXT_ROWS = 20;
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -91,7 +90,11 @@ public class AnalyticsAgentService {
         return settings.allowed();
     }
 
-    public ObjectNode ask(String question, String preference) {
+    ObjectNode ask(String question, String preference) {
+        return ask(question, preference, false);
+    }
+
+    ObjectNode ask(String question, String preference, boolean admin) {
         if (!settings.configured())
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "精算分析模型未配置，仍可使用受控统计接口");
         if (!queries.configured())
@@ -99,81 +102,71 @@ public class AnalyticsAgentService {
         if (!slots.tryAcquire())
             throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "分析助手正在处理其他问题");
         try {
-            return run(question, preference);
+            return run(question, preference, admin);
         } finally {
             slots.release();
         }
     }
 
-    private ObjectNode run(String question, String preference) {
+    private ObjectNode run(String question, String preference, boolean admin) {
         long start = System.nanoTime();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(message("system", systemPrompt()));
         messages.add(message("user", question));
         List<Map<String, Object>> calls = new ArrayList<>();
-        List<Map<String, Object>> results = new ArrayList<>();
+        List<Map<String, Object>> collected = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         Set<String> warnings = new LinkedHashSet<>();
-        String content = null;
-
-        for (int turn = 0; turn <= settings.maxToolCalls() && content == null; turn++) {
-            JsonNode response = chat(messages, true, false);
-            JsonNode reply = response.path("choices").path(0).path("message");
-            if (!reply.isObject()) throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "分析模型返回格式无效");
-            JsonNode toolCalls = reply.path("tool_calls");
-            if (!toolCalls.isArray() || toolCalls.isEmpty()) {
-                content = reply.path("content").asText("");
-                break;
-            }
-            messages.add((ObjectNode) reply);
-            for (JsonNode call : toolCalls) {
-                String callId = call.path("id").asText("");
-                String name = call.path("function").path("name").asText("");
-                if (calls.size() >= settings.maxToolCalls()) {
-                    messages.add(toolMessage(callId, error("已达到单次问答的工具调用上限，请基于已有结果作答")));
-                    continue;
-                }
-                Map<String, Object> record = new LinkedHashMap<>();
-                record.put("tool", name);
-                try {
-                    JsonNode arguments = json.readTree(call.path("function").path("arguments").asText("{}"));
-                    Map<String, String> parameters = AgentTools.normalize(name, arguments);
+        String content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
+                history -> chat(history, true, false, admin), call -> {
+            String name = call.path("function").path("name").asText("");
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("tool", name);
+            try {
+                JsonNode arguments = json.readTree(call.path("function").path("arguments").asText("{}"));
+                long begin = System.nanoTime();
+                Map<String, Object> data;
+                Map<String, String> parameters;
+                if (admin && SettlementSql.NAME.equals(name)) {
+                    var query = SettlementSql.parse(arguments);
+                    parameters = query.parameters();
+                    data = queries.settlement(query);
+                } else {
+                    parameters = AgentTools.normalize(name, arguments);
                     AgentTools.applyIntent(question, name, parameters);
                     queries.plan(name, parameters);
-                    long begin = System.nanoTime();
-                    Map<String, Object> data = queries.execute(name, parameters);
-                    record.put("parameters", parameters);
-                    record.put("rowCount", data.get("rowCount"));
-                    record.put("truncated", data.get("truncated"));
-                    record.put("ms", (System.nanoTime() - begin) / 1_000_000);
-                    calls.add(record);
-                    results.add(data);
-                    warnings.addAll(strings(data.get("warnings")));
-                    messages.add(toolMessage(callId, toolContent(data)));
-                } catch (BusinessException e) {
-                    String type = e.getStatus() == HttpStatus.BAD_REQUEST ? AMBIGUOUS : SERVICE;
-                    record.put("error", e.getMessage());
-                    record.put("errorType", type);
-                    record.put("arguments", call.path("function").path("arguments").asText(""));
-                    calls.add(record);
-                    failures.add(type);
-                    messages.add(toolMessage(callId, error(e.getMessage())));
-                } catch (IOException e) {
-                    record.put("error", "工具参数不是合法 JSON");
-                    record.put("errorType", AMBIGUOUS);
-                    calls.add(record);
-                    failures.add(AMBIGUOUS);
-                    messages.add(toolMessage(callId, error("工具参数不是合法 JSON")));
+                    data = queries.execute(name, parameters);
                 }
+                record.put("parameters", parameters);
+                record.put("rowCount", data.get("rowCount"));
+                record.put("truncated", data.get("truncated"));
+                record.put("ms", (System.nanoTime() - begin) / 1_000_000);
+                calls.add(record);
+                collected.add(data);
+                warnings.addAll(strings(data.get("warnings")));
+                return toolContent(data);
+            } catch (BusinessException e) {
+                String type = e.getStatus() == HttpStatus.BAD_REQUEST ? AMBIGUOUS : SERVICE;
+                record.put("error", e.getMessage());
+                record.put("errorType", type);
+                record.put("arguments", call.path("function").path("arguments").asText(""));
+                calls.add(record);
+                failures.add(type);
+                return error(e.getMessage());
+            } catch (IOException e) {
+                record.put("error", "工具参数不是合法 JSON");
+                record.put("errorType", AMBIGUOUS);
+                calls.add(record);
+                failures.add(AMBIGUOUS);
+                return error("工具参数不是合法 JSON");
             }
-        }
-        // 没有任何可用查询结果时不消耗第二次模型调用：统计结论必须来自服务端固定模板。
-        List<Map<String, Object>> usable = results.stream().filter(AgentFacts::hasRows).toList();
+        });
+        List<Map<String, Object>> usable = collected.stream().filter(AgentFacts::hasRows).toList();
         if (usable.isEmpty()) return noResult(calls, failures, start);
-        results = usable;
+        var results = usable;
         if (content == null || content.isBlank()) {
             messages.add(message("user", "请直接输出最终结论，不要再调用工具。"));
-            content = chat(messages, false, true).path("choices").path(0).path("message").path("content").asText("");
+            content = chat(messages, false, true, admin).path("choices").path(0).path("message").path("content").asText("");
         }
 
         ObjectNode reply = parseReply(content);
@@ -190,7 +183,9 @@ public class AnalyticsAgentService {
             if (answer.isEmpty()) warnings.add("模型未给出分析，仅返回数据库统计结果");
         }
         // 结算数据不是 BTS 实测，披露由服务端兜底，不依赖模型是否照做。
-        answer = cashDisclosure(answer, last == null ? null : String.valueOf(last.get("tool")));
+        if (results.stream().anyMatch(row -> "SIMULATED".equals(row.get("dataSource"))))
+            answer = cashDisclosure(answer, ReportSql.CASH);
+        else answer = cashDisclosure(answer, String.valueOf(last.get("tool")));
 
         ObjectNode out = json.createObjectNode();
         out.put("queryId", UUID.randomUUID().toString());
@@ -264,8 +259,8 @@ public class AnalyticsAgentService {
         return out;
     }
 
-    private JsonNode chat(List<ObjectNode> messages, boolean tools, boolean jsonMode) {
-        ObjectNode body = requestBody(messages, tools, jsonMode);
+    private JsonNode chat(List<ObjectNode> messages, boolean tools, boolean jsonMode, boolean admin) {
+        ObjectNode body = requestBody(messages, tools, jsonMode, admin);
         try {
             return post(settings.base() + "/chat/completions", body);
         } catch (BusinessException e) {
@@ -275,7 +270,7 @@ public class AnalyticsAgentService {
         }
     }
 
-    private ObjectNode requestBody(List<ObjectNode> messages, boolean tools, boolean jsonMode) {
+    private ObjectNode requestBody(List<ObjectNode> messages, boolean tools, boolean jsonMode, boolean admin) {
         ObjectNode body = json.createObjectNode();
         body.put("model", settings.model());
         body.put("temperature", settings.temperature());
@@ -287,6 +282,7 @@ public class AnalyticsAgentService {
         if (tools) {
             ArrayNode definitions = body.putArray("tools");
             for (AgentTools.Tool tool : AgentTools.ALL) definitions.add(tool.wire());
+            if (admin) definitions.add(AgentTools.SQL.wire());
             body.put("tool_choice", "auto");
         }
         if (jsonMode) body.putObject("response_format").put("type", "json_object");
@@ -334,7 +330,7 @@ public class AnalyticsAgentService {
                 + "但禁止编造、改写或替换为工具结果中不存在的数字，也不得把不同分组或不同指标的数值互换。\n"
                 + "2. 可以基于工具结果做合理推导与解释，但不得给出无依据的因果归因；"
                 + "归因结论必须有对应工具的归因数据支撑。\n"
-                + "3. 单次问答最多调用 " + settings.maxToolCalls() + " 次工具；日期区间、统计对象或口径不明确时，"
+                + "3. 根据返回结果继续查询，避免重复；遇到截断要注明范围；日期区间、统计对象或口径不明确时，"
                 + "status 输出 NEED_CLARIFICATION 并说明需要补充什么。\n"
                 + "4. 历史航班覆盖 [2024-01-01,2026-01-01)，包括 2025-12-31，dateTo 不含当天，今天是 " + today
                 + "。用户未给区间时，默认最近 30 天为 [2025-12-02,2026-01-01)。按产品赔付比使用 PRODUCT，天气累计分钟排名用 MINUTES，严重天气占比用 RATE。跨年对比按年分别调用一次相同工具。\n"
@@ -348,14 +344,6 @@ public class AnalyticsAgentService {
     private ObjectNode message(String role, String content) {
         ObjectNode message = json.createObjectNode();
         message.put("role", role);
-        message.put("content", content);
-        return message;
-    }
-
-    private ObjectNode toolMessage(String id, String content) {
-        ObjectNode message = json.createObjectNode();
-        message.put("role", "tool");
-        message.put("tool_call_id", id == null ? "" : id);
         message.put("content", content);
         return message;
     }
@@ -377,7 +365,7 @@ public class AnalyticsAgentService {
         brief.set("columns", json.valueToTree(data.get("columns")));
         ArrayNode rows = brief.putArray("rows");
         List<Map<String, Object>> all = (List<Map<String, Object>>) data.get("rows");
-        for (int i = 0; i < Math.min(all.size(), CONTEXT_ROWS); i++)
+        for (int i = 0; i < all.size(); i++)
             rows.add(json.valueToTree(all.get(i)));
         ArrayNode warns = brief.putArray("warnings");
         for (String warning : strings(data.get("warnings"))) warns.add(warning);

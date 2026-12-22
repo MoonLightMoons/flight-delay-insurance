@@ -23,6 +23,10 @@ public class AnalyticsQueries {
             "delay-causes", ReportSql.CAUSES, "severe-weather-routes", ReportSql.WEATHER,
             "settlement-ratios", ReportSql.CASH);
     private static final Map<String, String> LABELS = Map.ofEntries(
+            Map.entry("maxPayoutAmount", "单日最高赔款"), Map.entry("maxPremiumAmount", "单日最高保费"),
+            Map.entry("minPayoutAmount", "单日最低赔款"), Map.entry("minPremiumAmount", "单日最低保费"),
+            Map.entry("avgPayoutAmount", "有记录日期的日均赔款"), Map.entry("avgPremiumAmount", "有记录日期的日均保费"),
+            Map.entry("sumPayoutAmount", "累计赔款"), Map.entry("sumPremiumAmount", "累计保费"),
             Map.entry("productCode", "产品代码"), Map.entry("weatherMinutes", "天气延误总分钟数"),
             Map.entry("route", "航线"), Map.entry("totalFlights", "航班总数"),
             Map.entry("eligibleFlights", "有效样本"), Map.entry("delayRate", "到达延误率"),
@@ -77,9 +81,17 @@ public class AnalyticsQueries {
 
     Map<String,Object> execute(String tool, Map<String,String> q, boolean interactive) {
         ReportSql.Plan plan = new ReportSql(q).plan(tool,useRollup,interactive);
+        return executePlan(tool, q, plan);
+    }
+
+    Map<String, Object> settlement(SettlementSql query) {
+        return executePlan(SettlementSql.NAME, query.parameters(), query.plan());
+    }
+
+    private Map<String, Object> executePlan(String tool, Map<String, String> q, ReportSql.Plan plan) {
         String queryId = UUID.randomUUID().toString();
         long start = System.nanoTime();
-        boolean cached=useRollup && RollupSql.supports(tool,q);
+        boolean cached=useRollup && !SettlementSql.NAME.equals(tool) && RollupSql.supports(tool,q);
         var raw = cached ? cache.get(plan,()->read(tool,plan)) : read(tool,plan);
         var result = new LinkedHashMap<String, Object>();
         var warnings = new LinkedHashSet<String>();
@@ -102,7 +114,7 @@ public class AnalyticsQueries {
         result.put("queryId", queryId);
         result.put("tool", tool);
         result.put("parameters", q);
-        result.put("dataSource", ReportSql.CASH.equals(tool) ? "SIMULATED" : "BTS");
+        result.put("dataSource", ReportSql.CASH.equals(tool) || SettlementSql.NAME.equals(tool) ? "SIMULATED" : "BTS");
         result.put("metricVersion", "v1");
         result.put("dataAsOf", raw.asOf());
         result.put("rowCount", rows.size());

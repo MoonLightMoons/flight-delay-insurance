@@ -14,7 +14,6 @@ import java.util.function.Function;
 /** 精算分析 Agent 的模型与权限配置；地址校验与条款问答一致，只允许 HTTPS 或回环 HTTP。 */
 record AgentSettings(String base, String key, String model, int timeoutMs, int maxToolCalls, double temperature,
         Set<String> roles) {
-    static final int MAX_TOOL_CALLS = 5;
 
     static AgentSettings disabled() {
         return new AgentSettings("", null, "", 20000, 3, 0, Set.of(Actor.ADMIN));
@@ -29,7 +28,7 @@ record AgentSettings(String base, String key, String model, int timeoutMs, int m
                 text(property.apply("analytics-agent.key")),
                 trim(property.apply("analytics-agent.model")),
                 number(property, "analytics-agent.timeout-ms", 20000, 3000, 60000),
-                number(property, "analytics-agent.max-tool-calls", 3, 1, MAX_TOOL_CALLS),
+                number(property, "analytics-agent.max-tool-calls", 0, 0, Integer.MAX_VALUE),
                 decimal(property, "analytics-agent.temperature", 0),
                 roles(property.apply("analytics-agent.roles")));
     }

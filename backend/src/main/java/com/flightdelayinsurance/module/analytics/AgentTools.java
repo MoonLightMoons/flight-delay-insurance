@@ -28,6 +28,9 @@ final class AgentTools {
         }
     }
 
+    static final Tool SQL = new Tool(SettlementSql.NAME, SettlementSql.FORMAT,
+            new Schema().text("sql", "单条 SELECT").required("sql").done());
+
     static final List<Tool> ALL = List.of(
             new Tool(ReportSql.SEARCH, "按日期与航线筛选航班明细，最多返回 100 行，区间不超过 731 天。" + RANGE,
                     new Schema()

@@ -61,7 +61,7 @@ final class AgentFacts {
             String category = category(row);
             out.add((i == 0 ? prefix : "") + (category == null ? "" : category + "：") + String.join("，", metrics));
         }
-        if (ReportSql.CASH.equals(String.valueOf(data.get("tool"))) && !out.isEmpty())
+        if ((ReportSql.CASH.equals(data.get("tool")) || SettlementSql.NAME.equals(data.get("tool"))) && !out.isEmpty())
             out.replaceAll(line -> line + "（模拟资金流水）");
         return out;
     }

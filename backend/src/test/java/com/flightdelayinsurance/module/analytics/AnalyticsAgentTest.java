@@ -198,7 +198,7 @@ class AnalyticsAgentTest {
         env.put("analytics-agent.roles", "root");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
         env.put("analytics-agent.roles", "ADMIN");
-        env.put("analytics-agent.max-tool-calls", "6");
+        env.put("analytics-agent.max-tool-calls", "-1");
         assertThrows(BusinessException.class, () -> AgentSettings.from(env::get));
     }
 

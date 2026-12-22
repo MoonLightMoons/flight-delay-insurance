@@ -74,14 +74,34 @@ public final class OpenAiPolicyGenerator implements PolicyGenerator {
         messages.add(message("system", INSTRUCTION));
         messages.add(message("user", "旅客问题 几时可以开始使用保障\n引用 EX-6 样例在保单生效后开始承担责任。"));
         messages.add(message("assistant", PolicyRagUtil.json(demo)));
+        if (deepSeek) {
+            var history = new ArrayList<ObjectNode>();
+            var read = new java.util.concurrent.atomic.AtomicBoolean();
+            history.add(message("system", INSTRUCTION + "先调用 read_clauses 获取审核原文，引用全部返回的编号。"));
+            history.add(message("user", question));
+            payload.putArray("tools").addObject().put("type", "function").putObject("function")
+                    .put("name", "read_clauses").put("description", "读取本次问题已通过产品和版本校验的条款")
+                    .putObject("parameters").put("type", "object").putObject("properties");
+            String answer = com.flightdelayinsurance.module.ai.AgentLoop.run(history, 0, conversation -> {
+                payload.set("messages", PolicyRagUtil.JSON.valueToTree(conversation));
+                if (conversation.size() > 2) payload.remove("tools");
+                return call(chat, payload, conversation.size() > 2 ? jsonObject : null, cfg.chatTimeoutMs());
+            }, request -> {
+                if (!"read_clauses".equals(request.path("function").path("name").asText())) return "无此工具";
+                read.set(true);
+                return prompt;
+            });
+            if (answer == null || !read.get()) return null;
+            return PolicyRagUtil.JSON.readTree(answer);
+        }
         messages.add(message("user", prompt));
 
         Function<ObjectNode, JsonNode> send = format -> call(chat, payload, format, cfg.chatTimeoutMs());
         JsonNode response;
         try {
-            response = send.apply(deepSeek ? jsonObject : jsonSchema);
+            response = send.apply(jsonSchema);
         } catch (PolicyRagException e) {
-            if (!deepSeek && e.status() != null && (e.status() == 400 || e.status() == 422)) response = send.apply(jsonObject);
+            if (e.status() != null && (e.status() == 400 || e.status() == 422)) response = send.apply(jsonObject);
             else {
                 LOG.warn("条款解释模型调用失败：{}", e.getMessage());
                 throw e;
@@ -104,7 +124,7 @@ public final class OpenAiPolicyGenerator implements PolicyGenerator {
     private static JsonNode call(PolicyRagSettings.Provider chat, ObjectNode payload, ObjectNode format,
             int timeoutMs) {
         ObjectNode body = payload.deepCopy();
-        body.set("response_format", format);
+        if (format != null) body.set("response_format", format);
         PolicyRagException last = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {

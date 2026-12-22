@@ -36,6 +36,6 @@ public class AnalyticsAgentController {
         String preference = body.chartPreference() == null || body.chartPreference().isBlank()
                 ? "AUTO" : body.chartPreference().strip().toUpperCase(Locale.ROOT);
         require(AgentChart.TYPES.contains(preference), "图表类型无效");
-        return ApiResponse.success(agent.ask(body.question().strip(), preference));
+        return ApiResponse.success(agent.ask(body.question().strip(), preference, actor.admin()));
     }
 }
