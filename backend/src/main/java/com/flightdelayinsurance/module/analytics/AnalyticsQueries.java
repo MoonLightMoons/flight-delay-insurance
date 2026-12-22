@@ -23,7 +23,7 @@ public class AnalyticsQueries {
             "delay-causes", ReportSql.CAUSES, "severe-weather-routes", ReportSql.WEATHER,
             "settlement-ratios", ReportSql.CASH);
     private static final Map<String, String> LABELS = Map.ofEntries(
-            Map.entry("maxPayoutAmount", "单日最高赔款"), Map.entry("maxPremiumAmount", "单日最高保费"),
+            Map.entry("flightCount", "航班架次"), Map.entry("maxPayoutAmount", "单日最高赔款"), Map.entry("maxPremiumAmount", "单日最高保费"),
             Map.entry("minPayoutAmount", "单日最低赔款"), Map.entry("minPremiumAmount", "单日最低保费"),
             Map.entry("avgPayoutAmount", "有记录日期的日均赔款"), Map.entry("avgPremiumAmount", "有记录日期的日均保费"),
             Map.entry("sumPayoutAmount", "累计赔款"), Map.entry("sumPremiumAmount", "累计保费"),
@@ -84,6 +84,25 @@ public class AnalyticsQueries {
         return executePlan(tool, q, plan);
     }
 
+    Map<String, Object> flights(FlightSql query) {
+        return executePlan(FlightSql.NAME, query.parameters(), query.plan());
+    }
+
+    private static String flightLabel(Map<String,String> parameters) {
+        String aggregation = switch (parameters.get("aggregate")) {
+            case "MAX" -> "单日最高";
+            case "MIN" -> "单日最低";
+            case "AVG" -> "有记录日期的日均";
+            default -> "累计";
+        };
+        String metric = switch (parameters.get("metric")) {
+            case "cancelled" -> "取消班次";
+            case "delay_count" -> "延误班次";
+            default -> "航班量";
+        };
+        return aggregation + metric;
+    }
+
     Map<String, Object> settlement(SettlementSql query) {
         return executePlan(SettlementSql.NAME, query.parameters(), query.plan());
     }
@@ -121,7 +140,14 @@ public class AnalyticsQueries {
         result.put("truncated", truncated);
         result.put("rows", rows);
         result.put("warnings", warnings);
-        result.put("columns", rows.isEmpty() ? List.of() : columns(rows));
+        List<Map<String,String>> fields = rows.isEmpty() ? List.of() : columns(rows);
+        if (FlightSql.NAME.equals(tool)) {
+            for (var field : fields) if ("flightCount".equals(field.get("key"))) {
+                field.put("label", flightLabel(q));
+                field.put("unit", "班");
+            }
+        }
+        result.put("columns", fields);
         audit.info("分析请求 {} {} 区间 {} 到 {} 从库 {} 行 {} ms", queryId, tool, q.get("dateFrom"),
                 q.get("dateTo"), rows.size(), (System.nanoTime() - start) / 1000000);
         return result;

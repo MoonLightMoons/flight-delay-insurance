@@ -107,7 +107,7 @@ final class AgentChart {
         return switch (tool) {
             case ReportSql.CAUSES -> present(rows, "causeType");
             case SettlementSql.NAME, ReportSql.CASH -> present(rows, "productCode") != null ? "productCode" : present(rows, "period");
-            case ReportSql.ON_TIME -> present(rows, "carrierCode") != null
+            case FlightSql.NAME, ReportSql.ON_TIME -> present(rows, "carrierCode") != null
                     ? present(rows, "carrierCode") : present(rows, "period");
             default -> present(rows, "route");
         };
@@ -116,6 +116,7 @@ final class AgentChart {
     static String value(String tool, List<Map<String, Object>> rows, String hint) {
         if (ReportSql.WEATHER.equals(tool) && present(rows,"weatherMinutes") != null) return "weatherMinutes";
         if (ReportSql.CASH.equals(tool) && present(rows,"productCode") != null) return "cashPayoutRatio";
+        if (FlightSql.NAME.equals(tool)) return "flightCount";
         if (SettlementSql.NAME.equals(tool) && !rows.isEmpty())
             return rows.getFirst().keySet().stream().filter(k -> k.endsWith("Amount")).findFirst().orElse(null);
         String preferred = numeric(rows, hint);

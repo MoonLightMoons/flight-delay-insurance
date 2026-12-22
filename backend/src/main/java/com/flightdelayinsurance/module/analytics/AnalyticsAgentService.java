@@ -86,7 +86,7 @@ public class AnalyticsAgentService {
     }
 
     /** 按配置放行角色，默认仅保险公司管理员。 */
-    String[] allowed() {
+    public String[] allowed() {
         return settings.allowed();
     }
 
@@ -95,6 +95,18 @@ public class AnalyticsAgentService {
     }
 
     ObjectNode ask(String question, String preference, boolean admin) {
+        return ask(question, preference, admin, List.of(), NO_EVENTS);
+    }
+
+    private static final java.util.function.Consumer<Object> NO_EVENTS = ignored -> {};
+
+    public ObjectNode converse(String question, boolean admin, List<String> history,
+            java.util.function.Consumer<Object> send) {
+        return ask(question, "AUTO", admin, history, send);
+    }
+
+    private ObjectNode ask(String question, String preference, boolean admin, List<String> history,
+            java.util.function.Consumer<Object> send) {
         if (!settings.configured())
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "精算分析模型未配置，仍可使用受控统计接口");
         if (!queries.configured())
@@ -102,23 +114,33 @@ public class AnalyticsAgentService {
         if (!slots.tryAcquire())
             throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "分析助手正在处理其他问题");
         try {
-            return run(question, preference, admin);
+            return run(question, preference, admin, history, send);
         } finally {
             slots.release();
         }
     }
 
-    private ObjectNode run(String question, String preference, boolean admin) {
+    private ObjectNode run(String question, String preference, boolean admin, List<String> turns,
+            java.util.function.Consumer<Object> send) {
         long start = System.nanoTime();
         List<ObjectNode> messages = new ArrayList<>();
         messages.add(message("system", systemPrompt()));
+        if (!turns.isEmpty())
+            messages.add(message("user", "以下为历史对话，仅用于理解指代和沿用筛选条件，数值需重新查询。\n"
+                    + String.join("\n", turns)));
         messages.add(message("user", question));
         List<Map<String, Object>> calls = new ArrayList<>();
         List<Map<String, Object>> collected = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         Set<String> warnings = new LinkedHashSet<>();
         String content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
-                history -> chat(history, true, false, admin), call -> {
+                history -> {
+                    if (!collected.isEmpty()) send.accept(Map.of("phase", "正在解读查询结果"));
+                    if (!collected.isEmpty() && send != NO_EVENTS
+                            && "api.deepseek.com".equalsIgnoreCase(URI.create(settings.base()).getHost()))
+                        return stream(requestBody(history, true, false, admin), send);
+                    return chat(history, true, false, admin);
+                }, call -> {
             String name = call.path("function").path("name").asText("");
             Map<String, Object> record = new LinkedHashMap<>();
             record.put("tool", name);
@@ -127,13 +149,17 @@ public class AnalyticsAgentService {
                 long begin = System.nanoTime();
                 Map<String, Object> data;
                 Map<String, String> parameters;
-                if (admin && SettlementSql.NAME.equals(name)) {
+                if (admin && FlightSql.NAME.equals(name)) {
+                    var query = FlightSql.parse(arguments);
+                    parameters = query.parameters();
+                    data = queries.flights(query);
+                } else if (admin && SettlementSql.NAME.equals(name)) {
                     var query = SettlementSql.parse(arguments);
                     parameters = query.parameters();
                     data = queries.settlement(query);
                 } else {
                     parameters = AgentTools.normalize(name, arguments);
-                    AgentTools.applyIntent(question, name, parameters);
+                    AgentTools.applyIntent(question, name, parameters, !turns.isEmpty());
                     queries.plan(name, parameters);
                     data = queries.execute(name, parameters);
                 }
@@ -142,6 +168,7 @@ public class AnalyticsAgentService {
                 record.put("truncated", data.get("truncated"));
                 record.put("ms", (System.nanoTime() - begin) / 1_000_000);
                 calls.add(record);
+                send.accept(record);
                 collected.add(data);
                 warnings.addAll(strings(data.get("warnings")));
                 return toolContent(data);
@@ -151,6 +178,7 @@ public class AnalyticsAgentService {
                 record.put("errorType", type);
                 record.put("arguments", call.path("function").path("arguments").asText(""));
                 calls.add(record);
+                send.accept(Map.of("tool", name, "errorType", type));
                 failures.add(type);
                 return error(e.getMessage());
             } catch (IOException e) {
@@ -282,11 +310,40 @@ public class AnalyticsAgentService {
         if (tools) {
             ArrayNode definitions = body.putArray("tools");
             for (AgentTools.Tool tool : AgentTools.ALL) definitions.add(tool.wire());
-            if (admin) definitions.add(AgentTools.SQL.wire());
+            if (admin) definitions.add(AgentTools.SQL.wire()).add(AgentTools.FLIGHT_SQL.wire());
             body.put("tool_choice", "auto");
         }
         if (jsonMode) body.putObject("response_format").put("type", "json_object");
         return body;
+    }
+
+    private JsonNode stream(ObjectNode body, java.util.function.Consumer<Object> send) {
+        var builder = HttpRequest.newBuilder(URI.create(settings.base() + "/chat/completions"))
+                .timeout(Duration.ofMillis(settings.timeoutMs())).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.put("stream", true).toString()));
+        if (settings.key() != null && !settings.key().isBlank())
+            builder.header("Authorization", "Bearer " + settings.key());
+        try {
+            var response = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            try (var input = response.body()) {
+                if (response.statusCode() != 200)
+                    throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "分析模型流式请求失败");
+                var timeout = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try { input.close(); } catch (IOException ignored) { }
+                }, java.util.concurrent.CompletableFuture.delayedExecutor(settings.timeoutMs(),
+                        java.util.concurrent.TimeUnit.MILLISECONDS));
+                try {
+                    return new ModelStream(json, send).read(input);
+                } finally {
+                    timeout.cancel(false);
+                }
+            }
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "模型请求中断");
+        } catch (IOException failure) {
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "模型响应未完成");
+        }
     }
 
     private JsonNode post(String url, ObjectNode body) {

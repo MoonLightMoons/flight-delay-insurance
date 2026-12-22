@@ -43,7 +43,9 @@ final class AgentFacts {
             for (Map.Entry<String, Object> entry : row.entrySet()) {
                 String key = entry.getKey();
                 String label = name(labels, key);
-                if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share")) {
+                if ("flightCount".equals(key)) {
+                    metrics.add(label + " " + entry.getValue() + " 班");
+                } else if (key.endsWith("Rate") || key.endsWith("Ratio") || key.endsWith("Share")) {
                     Double ratio = decimal(entry.getValue());
                     if (ratio != null) metrics.add(label + " " + percent(ratio));
                 } else if (COUNT_KEYS.contains(key)) {

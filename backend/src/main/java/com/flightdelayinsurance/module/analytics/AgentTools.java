@@ -28,6 +28,9 @@ final class AgentTools {
         }
     }
 
+    static final Tool FLIGHT_SQL = new Tool(FlightSql.NAME, FlightSql.FORMAT,
+            new Schema().text("sql", "单条 SELECT").required("sql").done());
+
     static final Tool SQL = new Tool(SettlementSql.NAME, SettlementSql.FORMAT,
             new Schema().text("sql", "单条 SELECT").required("sql").done());
 
@@ -93,9 +96,13 @@ final class AgentTools {
 
     // 用户给了日期时保留模型拆分的多个区间。默认窗口以快照末日为锚点。
     static void applyIntent(String question, String tool, Map<String,String> parameters) {
+        applyIntent(question, tool, parameters, false);
+    }
+
+    static void applyIntent(String question, String tool, Map<String,String> parameters, boolean followUp) {
         String text = question.replaceAll("\\s+", "");
         boolean dated = text.matches(".*(?:[0-9]{4}|[年月周季]|每日|每天|昨天|今天|前天|历史|全部|全量|[0-9]+[日号]|[0-9一二三四五六七八九十两]+天).*");
-        if (!dated || text.matches(".*(?:最近|近|过去)(?:30|三十)天.*") && !text.matches(".*[0-9]{4}.*")) {
+        if ((!dated && !followUp) || text.matches(".*(?:最近|近|过去)(?:30|三十)天.*") && !text.matches(".*[0-9]{4}.*")) {
             parameters.put("dateFrom", END_EXCLUSIVE.minusDays(30).toString());
             parameters.put("dateTo", END_EXCLUSIVE.toString());
         }
