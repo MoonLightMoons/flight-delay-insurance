@@ -81,7 +81,7 @@ final class AgentChart {
             node.put("label", item.label());
             node.put("value", item.value());
         }
-        if (ReportSql.CASH.equals(tool) || SettlementSql.NAME.equals(tool)) chart.put("note", "数据来源为模拟资金流水");
+        if (ReportSql.CASH.equals(tool) || AnalystSql.MONEY.equals(tool)) chart.put("note", "数据来源为模拟资金流水");
         else if ("weatherMinutes".equals(value)) chart.put("note", "按天气延误总分钟数降序，未按严重天气阈值过滤");
         else if (ReportSql.WEATHER.equals(tool)) chart.put("note", "仅统计天气延误严格超过阈值的航班");
         return chart;
@@ -106,8 +106,8 @@ final class AgentChart {
         if (preferred != null) return preferred;
         return switch (tool) {
             case ReportSql.CAUSES -> present(rows, "causeType");
-            case SettlementSql.NAME, ReportSql.CASH -> present(rows, "productCode") != null ? "productCode" : present(rows, "period");
-            case FlightSql.NAME, ReportSql.ON_TIME -> present(rows, "carrierCode") != null
+            case AnalystSql.MONEY, ReportSql.CASH -> present(rows, "productCode") != null ? "productCode" : present(rows, "period");
+            case AnalystSql.NAME, ReportSql.ON_TIME -> present(rows, "carrierCode") != null
                     ? present(rows, "carrierCode") : present(rows, "period");
             default -> present(rows, "route");
         };
@@ -116,8 +116,8 @@ final class AgentChart {
     static String value(String tool, List<Map<String, Object>> rows, String hint) {
         if (ReportSql.WEATHER.equals(tool) && present(rows,"weatherMinutes") != null) return "weatherMinutes";
         if (ReportSql.CASH.equals(tool) && present(rows,"productCode") != null) return "cashPayoutRatio";
-        if (FlightSql.NAME.equals(tool)) return "flightCount";
-        if (SettlementSql.NAME.equals(tool) && !rows.isEmpty())
+        if (AnalystSql.NAME.equals(tool)) return present(rows, "flightCount");
+        if (AnalystSql.MONEY.equals(tool) && !rows.isEmpty())
             return rows.getFirst().keySet().stream().filter(k -> k.endsWith("Amount")).findFirst().orElse(null);
         String preferred = numeric(rows, hint);
         if (preferred != null) return preferred;

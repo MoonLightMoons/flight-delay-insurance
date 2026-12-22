@@ -38,11 +38,12 @@ class ModelStreamTest {
     }
 
     @Test void flightPlanBindsDatesAndRequiresCarrierGrain() {
-        String sql = FlightSql.FORMAT.substring(FlightSql.FORMAT.indexOf("SELECT"));
-        var query = FlightSql.parse(json.createObjectNode().put("sql",sql));
+        String sql = "SELECT bts_carrier_code, MAX(cancelled) FROM v_analytics_rollup "
+            + "WHERE flight_date >= '2025-12-01' AND flight_date < '2026-01-01' GROUP BY bts_carrier_code";
+        var query = AnalystSql.parse(json.createObjectNode().put("sql",sql));
         assertTrue(query.plan().sql().contains("grain='C'"));
         assertEquals("2025-12-01",query.plan().params().getFirst());
         for (String invalid : List.of(sql+";",sql.replace("cancelled","other"),sql.replace("2025","2022")))
-            assertThrows(BusinessException.class,()->FlightSql.parse(json.createObjectNode().put("sql",invalid)));
+            assertThrows(BusinessException.class,()->AnalystSql.parse(json.createObjectNode().put("sql",invalid)));
     }
 }

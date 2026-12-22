@@ -100,6 +100,11 @@ def history(people):
             q = {'policyId': person['示例保单号'], 'question': '这张保单已经赔付了吗？'}
             reply = api('policy-questions', q)
             assert reply['citations'] and 'trial' not in reply
+            amount = api('ai/chat', dict(q, topic='policy', question='我的理赔金额是多少？'))[-1]['result']['answer']
+            if claim['status'] == 'PAID':
+                assert claim['payoutAmount'] in amount and '入账流水' in amount
+            elif claim['status'] == 'REJECTED':
+                assert '拒赔' in amount
             if claim['status'] == 'PAID':
                 assert '已赔付' in reply['answer'] and claim['payoutAmount'] in reply['answer'] and '入账流水' in reply['answer']
                 cancellations += int(claim['reasonCode'] == 'CANCELLATION')
@@ -119,11 +124,21 @@ def history(people):
 def chat_regression(accounts):
     with login('admin', accounts['admin']) as api:
         previous = None
-        for question, month in [('2025年12月各航司单日最多取消多少班？请使用flight_sql并画柱状图', '2025-12-01'),
+        for question, field, expected in [
+            ('2025年12月一共有多少班航班？不要分组，给出总数', 'flightCount', 582304),
+            ('2025年12月延误率恰好100%的航线一共有多少条？有效样本至少1班。', 'routeCount', 38),
+            ('2025年12月有没有延误率超过100%的航线？', 'routeCount', 0),
+        ]:
+            events = api('ai/chat', dict(topic='analytics', question=question))
+            result = events[-1]['result']
+            assert result['results'][0]['rows'] == [{field: expected}], question
+            assert f"{expected} {'班' if field == 'flightCount' else '条'}" in result['answer'], question
+        print('通过 BTS 总数及航线延误率边界')
+        for question, month in [('2025年12月各航司单日最多取消多少班？请使用execute_sql并画柱状图', '2025-12-01'),
                                 ('那上个月呢？', '2025-11-01')]:
             events = api('ai/chat', dict(topic='analytics', question=question, previous=previous))
             assert any(e.get('delta') for e in events), '未收到 DeepSeek 文本增量'
-            assert any(e.get('tool') == 'flight_sql' and e['parameters']['dateFrom'] == month for e in events)
+            assert any(e.get('tool') == 'execute_sql' and e.get('parameters', {}).get('dateFrom') == month for e in events)
             assert events[-1]['result']['chart']['type'] == 'BAR'
             previous = events[-1]['previous']
             print('通过航司日统计', month)

@@ -175,6 +175,8 @@ flowchart TD
 
 ### 4.2 接口和工具定义
 
+当前管理员额外拥有一个受控只读 SQL 工具，覆盖授权目录、执行计划和三张汇总视图。手动工具接口保持原有范围，详见[统一查询入口](../ai/agent-loop.md#统一查询入口)。
+
 `POST /api/analytics/agent/queries` 请求示例：
 
 ```json

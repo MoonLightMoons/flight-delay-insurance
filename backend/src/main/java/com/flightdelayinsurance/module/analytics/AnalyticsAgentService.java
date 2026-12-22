@@ -131,9 +131,24 @@ public class AnalyticsAgentService {
         messages.add(message("user", question));
         List<Map<String, Object>> calls = new ArrayList<>();
         List<Map<String, Object>> collected = new ArrayList<>();
+        List<Map<String,Object>> metadata = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         Set<String> warnings = new LinkedHashSet<>();
-        String content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
+        ExactReport exact = admin ? ExactReport.match(question) : null;
+        String content;
+        if (exact != null) {
+            long begin = System.nanoTime();
+            var data = queries.analyst(exact.query());
+            Map<String,Object> record = Map.of("tool", AnalystSql.NAME, "parameters", exact.query().parameters(),
+                    "rowCount", data.get("rowCount"), "truncated", false, "ms", (System.nanoTime()-begin)/1_000_000);
+            calls.add(record);
+            send.accept(record);
+            collected.add(data);
+            warnings.addAll(strings(data.get("warnings")));
+            var rows = (List<?>) data.get("rows");
+            String answer = rows.isEmpty() ? "暂无数据。" : exact.answer((Map<?,?>) rows.getFirst());
+            content = json.createObjectNode().put("status","SUCCESS").put("answer",answer).put("chartType","TABLE").toString();
+        } else content = com.flightdelayinsurance.module.ai.AgentLoop.run(messages, settings.maxToolCalls(),
                 history -> {
                     if (!collected.isEmpty()) send.accept(Map.of("phase", "正在解读查询结果"));
                     if (!collected.isEmpty() && send != NO_EVENTS
@@ -149,14 +164,10 @@ public class AnalyticsAgentService {
                 long begin = System.nanoTime();
                 Map<String, Object> data;
                 Map<String, String> parameters;
-                if (admin && FlightSql.NAME.equals(name)) {
-                    var query = FlightSql.parse(arguments);
+                if (admin && AnalystSql.NAME.equals(name)) {
+                    var query = AnalystSql.parse(arguments);
                     parameters = query.parameters();
-                    data = queries.flights(query);
-                } else if (admin && SettlementSql.NAME.equals(name)) {
-                    var query = SettlementSql.parse(arguments);
-                    parameters = query.parameters();
-                    data = queries.settlement(query);
+                    data = queries.analyst(query);
                 } else {
                     parameters = AgentTools.normalize(name, arguments);
                     AgentTools.applyIntent(question, name, parameters, !turns.isEmpty());
@@ -169,7 +180,8 @@ public class AnalyticsAgentService {
                 record.put("ms", (System.nanoTime() - begin) / 1_000_000);
                 calls.add(record);
                 send.accept(record);
-                collected.add(data);
+                if (parameters.containsKey("operation")) metadata.add(data);
+                else collected.add(data);
                 warnings.addAll(strings(data.get("warnings")));
                 return toolContent(data);
             } catch (BusinessException e) {
@@ -190,6 +202,15 @@ public class AnalyticsAgentService {
             }
         });
         List<Map<String, Object>> usable = collected.stream().filter(AgentFacts::hasRows).toList();
+        if (usable.isEmpty() && collected.isEmpty() && !metadata.isEmpty() && failures.isEmpty()) {
+            String answer = !warnings.isEmpty() ? String.join(" ",warnings) : parseReply(content).path("answer").asText("");
+            if (answer.isBlank()) answer = "已读取授权目录或查询计划。";
+            ObjectNode result = noResultReply("SUCCESS",answer,calls,start);
+            result.remove("clarification");
+            result.set("warnings",json.valueToTree(warnings));
+            result.set("metadata",json.valueToTree(metadata));
+            return result;
+        }
         if (usable.isEmpty()) return noResult(calls, failures, start);
         var results = usable;
         if (content == null || content.isBlank()) {
@@ -310,7 +331,7 @@ public class AnalyticsAgentService {
         if (tools) {
             ArrayNode definitions = body.putArray("tools");
             for (AgentTools.Tool tool : AgentTools.ALL) definitions.add(tool.wire());
-            if (admin) definitions.add(AgentTools.SQL.wire()).add(AgentTools.FLIGHT_SQL.wire());
+            if (admin) definitions.add(AgentTools.SQL.wire());
             body.put("tool_choice", "auto");
         }
         if (jsonMode) body.putObject("response_format").put("type", "json_object");
@@ -414,7 +435,8 @@ public class AnalyticsAgentService {
     @SuppressWarnings("unchecked")
     private String toolContent(Map<String, Object> data) {
         ObjectNode brief = json.createObjectNode();
-        brief.put("tool", String.valueOf(data.get("tool")));
+        brief.put("tool", AnalystSql.MONEY.equals(data.get("tool")) ? AnalystSql.NAME : String.valueOf(data.get("tool")));
+        brief.set("dataSource", json.valueToTree(data.get("dataSource")));
         brief.set("parameters", json.valueToTree(data.get("parameters")));
         brief.put("dataAsOf", String.valueOf(data.get("dataAsOf")));
         brief.put("rowCount", ((Number) data.get("rowCount")).intValue());

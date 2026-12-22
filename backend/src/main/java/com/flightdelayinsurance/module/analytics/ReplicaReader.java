@@ -118,6 +118,8 @@ public class ReplicaReader {
             }
         } catch (SQLException ex) {
             log.warn("分析从库 SQLState={} code={}",ex.getSQLState(),ex.getErrorCode());
+            if (ex.getErrorCode()==1345 && plan.sql().startsWith("EXPLAIN "))
+                throw new BusinessException(HttpStatus.FORBIDDEN,"从库账号无权查看该视图的执行计划");
             if (ex.getErrorCode()==1064 || ex.getErrorCode()==1270)
                 throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR,"分析视图或模板异常");
             if (ex instanceof SQLTimeoutException || ex.getErrorCode()==3024 || ex.getErrorCode()==1317)

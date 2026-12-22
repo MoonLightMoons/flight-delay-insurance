@@ -104,7 +104,7 @@ class AnalyticsAgentFlowTest {
     @Test
     void chartsExactAmountTextWithoutChangingOriginalRows() {
         var rows = java.util.List.of(java.util.Map.<String,Object>of("productCode", "STD", "maxPayoutAmount", "6800.00"));
-        var chart = AgentChart.build(SettlementSql.NAME, rows, AnalyticsQueries.columns(rows), "BAR", null, null);
+        var chart = AgentChart.build(AnalystSql.MONEY, rows, AnalyticsQueries.columns(rows), "BAR", null, null);
         assertEquals("BAR", chart.path("type").asText());
         assertEquals("CNY", chart.path("unit").asText());
         assertEquals(6800, chart.path("series").path(0).path("value").asInt());
@@ -115,24 +115,24 @@ class AnalyticsAgentFlowTest {
     void nonAdminCannotDispatchSqlEvenWhenModelRequestsIt() {
         var queries = mock(AnalyticsQueries.class);
         when(queries.configured()).thenReturn(true);
-        stubTool = SettlementSql.NAME;
-        stubArguments = JSON.createObjectNode().put("sql", SettlementSql.FORMAT.substring(
-                SettlementSql.FORMAT.indexOf("SELECT"))).toString();
+        stubTool = AnalystSql.NAME;
+        stubArguments = JSON.createObjectNode().put("sql", "SELECT product_code, MAX(payout_amount) FROM v_analytics_settlement_product_daily "
+            + "WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01' GROUP BY product_code").toString();
         service(queries).ask("产品日赔款峰值", "AUTO", false);
-        org.mockito.Mockito.verify(queries, org.mockito.Mockito.never()).settlement(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(queries, org.mockito.Mockito.never()).analyst(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
     void bindsDatesAndRestrictsSqlGrammar() {
         String sql = "SELECT product_code, MAX(payout_amount) FROM v_analytics_settlement_product_daily "
                 + "WHERE settled_on >= '2025-12-01' AND settled_on < '2026-01-01' GROUP BY product_code";
-        var query = SettlementSql.parse(JSON.createObjectNode().put("sql", sql));
+        var query = AnalystSql.parse(JSON.createObjectNode().put("sql", sql));
         assertEquals("MAX", query.parameters().get("aggregate"));
         assertEquals("2025-12-01", query.plan().params().getFirst());
         assertTrue(query.plan().sql().contains("settled_on>=?"));
         for (var invalid : java.util.List.of(sql + ";", sql.replace("2025-12", "2025-13"),
                 sql.replace("product_code", "other"), sql.replace("MAX", "COUNT")))
-            assertThrows(BusinessException.class, () -> SettlementSql.parse(JSON.createObjectNode().put("sql", invalid)));
+            assertThrows(BusinessException.class, () -> AnalystSql.parse(JSON.createObjectNode().put("sql", invalid)));
     }
 
     @Test
