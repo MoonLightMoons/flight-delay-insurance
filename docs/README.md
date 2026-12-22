@@ -14,6 +14,7 @@
 | 复核真实航班数据 | [BTS 数据来源与清洗](data/bts-source.md) · [逐月对账及执行计划](sql-evidence/flight-import-and-query.md) |
 | 调试条款问答 | [资料来源](ai/rag-sources.md) · [理赔评测集](ai/rag-evaluation.md) · [投保与问答实测](sql-evidence/policy/README.md) |
 | 核对验收进度 | [第一阶段交付物](plans/01-data-and-design.md) · [实验记录索引](sql-evidence/README.md) · [复制与恢复方案](database/operations.md) |
+| 课程交付：数据库脚本 | [建库建表、索引、数据生成与核心统计 SQL 清单](database-scripts.md) |
 
 共享开发库已部署 24 张表和 10 个视图，见[全局 ER 总图](design/er-overview.svg)。首次联调先核对目标库与 TLS 会话，空库初始化步骤仅用于新分配的隔离库。
 
