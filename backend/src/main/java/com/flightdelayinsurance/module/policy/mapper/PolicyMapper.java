@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 public interface PolicyMapper {
     // 只有实际理赔与同一保单的赔款流水相符，才向旅客确认到账。
     @Select("""
-        SELECT c.status AS claimStatus, CAST(c.payout_amount AS CHAR) AS amount,
+        SELECT c.status AS claimStatus, c.reason_code AS reasonCode, CAST(c.payout_amount AS CHAR) AS amount,
                CAST(t.amount AS CHAR) AS credited
         FROM insurance_policy p JOIN insurance_claim c ON c.policy_id=p.policy_id
         LEFT JOIN fund_transaction t ON t.claim_id=c.claim_id AND t.policy_id=p.policy_id

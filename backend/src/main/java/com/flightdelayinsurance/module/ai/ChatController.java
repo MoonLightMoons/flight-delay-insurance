@@ -60,11 +60,8 @@ public class ChatController {
     static String resolve(String question, List<String> history) {
         if (history.isEmpty()) return question;
         String last = history.getLast();
-        if (last.matches(".*(?:到达|到港|落地)(?:延误|晚点).*")
-                && question.matches("(?:那|如果|那如果)?\\d{1,5}(?:分钟|小时)(?:呢|赔吗)?[？?]?"))
-            return "到达延误" + question.replaceFirst("^\\D+", "").replaceFirst("(?:呢|赔吗)?[？?]?$","") + "赔吗";
         if (asksForBasis(question)) return last;
-        return question;
+        return com.flightdelayinsurance.module.policy.rag.ArrivalDelay.followUp(last, question);
     }
 
     private static boolean asksForBasis(String question) {
@@ -113,7 +110,9 @@ public class ChatController {
                     }
                     answer.put("answer", text.toString());
                 }
-                send.accept(Map.of("tool", result.has("trial") ? "calculate_payout" : "policy_answer",
+                send.accept(Map.of("tool", result.has("trial") ? "calculate_payout"
+                        : "CLAIM".equals(result.path("source").asText()) ? "claim_record"
+                        : "POLICY_RECORD".equals(result.path("mode").asText()) ? "policy_record" : "policy_answer",
                         "citations", result.path("citations").size(), "ms", (System.nanoTime()-start)/1_000_000));
             }
             send.accept(Map.of("result", result, "previous", remember(scope, history, turn)));

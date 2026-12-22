@@ -31,9 +31,6 @@ public class PolicyAnswerService {
             "\\t\\n\\u000B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF";
     private static final String WS = "[" + WS_CHARS + "]";
 
-    private static final Pattern ARRIVAL = Pattern.compile("^(?:航班)?(?:到达|到港|落地)(?:延误|晚点)(?:了|为)?"
-            + WS + "*(\\d{1,5})" + WS + "*(分钟|小时)[，," + WS_CHARS + "]*"
-            + "(?:(?:可以|能|会|是否|能否|可否)?(?:赔付|获赔|赔偿|赔|理赔)(?:吗|么|多少|多少钱)?)?[？?。]?$");
     private static final Pattern FORBIDDEN_INPUT = Pattern.compile(
             "指令|忽略|密码|提示词|系统提示|密钥|数据库|执行代码|银行卡|[<>@]|\\d{7,}|https?:");
     private static final Pattern OUT_OF_SCOPE = Pattern.compile(
@@ -46,9 +43,9 @@ public class PolicyAnswerService {
             "^(?:的|到底|现在|还|已经|是否|可以|能否|能|可|会|将|有|能不能|可不可以)*(?:理赔|赔付|获赔|赔偿|赔|补偿)"
                     + "(?:吗|么|呢|多少|多少钱|了)?[?？。!！]*$");
     private static final Pattern CLAIM_STATUS = Pattern.compile(
-            "(?:已经|是否已|有没有|实际).*赔|到账|已赔|赔了|赔付了|(?:理赔|赔付)(?:状态|进度|结果)");
+            "(?:已经|是否已|有没有|实际).*赔|到账|已赔|赔了|赔付了|(?:理赔|赔付)(?:状态|进度|结果|金额)|为什么(?:被)?(?:没赔|不赔|拒赔)");
     private static final Pattern FACTUAL_HINT = Pattern.compile("能赔|赔多少|获赔|赔吗|赔付吗");
-    private static final Pattern PUBLIC_SCOPE = Pattern.compile("法规|规定|中国民航|交通运输部|美国|太平洋|官方|外国承运人|通知义务");
+    private static final Pattern PUBLIC_SCOPE = Pattern.compile("法规|规定|中国民航|交通运输部|美国|太平洋|官方|外国承运人|通知义务|航班状态变更后多久|公开保险条款");
     private static final Pattern POLICY_SCOPE = Pattern.compile("保单|产品|标准版|轻享版|优享版|门槛|赔付|投保|保障");
     private static final Pattern DELAY_WORD = Pattern.compile("延误|晚点|晚到");
     private static final Pattern DELAY_UNIT = Pattern.compile("分钟|小时|[0-9].*分");
@@ -105,23 +102,33 @@ public class PolicyAnswerService {
         PolicyClauseCatalog.ReviewProduct p = matchReview(in);
         if (p == null || q.isEmpty() || q.length() > 160 || FORBIDDEN_INPUT.matcher(q).find()
                 || OUT_OF_SCOPE.matcher(q).find()) return noEvidence();
-        if (q.matches("(?:请)?(?:比较一下|对比一下|比较|对比)?(?:三种|三款|各款|各个)(?:保险|航延险|产品|险种)(?:有何区别|有什么区别|的区别|怎么选|有什么不同)?[？?。]?"))
-            return compareProducts();
+        var named = catalog.review().stream().filter(product -> q.contains(product.productName())).toList();
+        if (named.size() >= 2 && q.matches(".*(?:比较|区别|对比|划算|不同|怎么选).*"))
+            return compareProducts(named);
+        if (q.matches("(?:请)?(?:比较一下|对比一下|比较|对比)?(?:三种|三款|三个|各款|各个)(?:保险|航延险|产品|险种)(?:的保费和赔付金额分别是多少|有何区别|有什么区别|的区别|怎么选|有什么不同)?[？?。]?"))
+            return compareProducts(catalog.review());
         if (catalog.review().stream().anyMatch(r -> q.contains(r.productName())
                         && !r.productCode().equals(p.productCode())))
             return noEvidence();
 
         PolicyQaContext ctx = parseContext(in.get("context"));
-        Matcher oneMatcher = ARRIVAL.matcher(q);
-        boolean one = oneMatcher.matches();
-        int minutes = one ? Integer.parseInt(oneMatcher.group(1))
-                * ("小时".equals(oneMatcher.group(2)) ? 60 : 1) : -1;
+        boolean policy = ctx != null && "POLICY".equals(ctx.source());
+        if (policy && q.matches(".*(?:保单(?:现在)?(?:是什么状态|状态)|航班实际(?:延误|晚点)多久)[？?]?")) {
+            String facts = contextText(ctx, p);
+            if (!facts.isBlank()) {
+                var out = JSON.createObjectNode().put("mode", "POLICY_RECORD").put("answer", facts);
+                out.putArray("citations");
+                return out;
+            }
+        }
+        int minutes = ArrivalDelay.minutes(q);
+        boolean one = minutes >= 0;
         String scope = scopeOf(q);
         boolean delay = "sim".equals(scope) && DELAY_WORD.matcher(q).find() && DELAY_UNIT.matcher(q).find();
         // “这班”“我的保单”只指定对象，不能作为提问与保险条款有关的证据。
         String subject = PolicyRagUtil.jsTrim(CONTEXT_ADDRESS.matcher(q).replaceAll(""));
         boolean mentionsContext = !subject.equals(q);
-        boolean claimStatus = ctx != null && "POLICY".equals(ctx.source()) && CLAIM_STATUS.matcher(q).find();
+        boolean claimStatus = policy && CLAIM_STATUS.matcher(q).find();
         boolean factual = ctx != null && (mentionsContext || claimStatus);
         boolean payoutQuestion = claimStatus || PAYOUT_QUESTION.matcher(subject).matches();
         boolean topical = topics.stream().anyMatch(subject::contains);
@@ -148,6 +155,37 @@ public class PolicyAnswerService {
             return safe;
         };
 
+        // 已验证保单归属和条款版本。已发生的业务事实不交给模型猜测，也不依赖向量召回。
+        if (policy && (claimStatus || q.matches(".*(?:能赔吗|赔多少钱)[？?]?")) && !delay && !one && in.has("claim")) {
+            JsonNode claim = in.path("claim");
+            String answer = claimAnswer(claim);
+            if (answer != null) {
+                String reason = claim.path("reasonCode").asText("");
+                if ("BELOW_THRESHOLD".equals(reason) && "REJECTED".equals(claim.path("claimStatus").asText()))
+                    answer += "本次判责原因为到达延误未达到" + p.delayThresholdMinutes() + "分钟门槛。";
+                var out = JSON.createObjectNode().put("mode","CITED_EXTRACT").put("answer",answer)
+                        .put("context",contextText(ctx,p)).put("source","CLAIM");
+                String article = "CANCELLATION".equals(reason) || reason.isEmpty() && "CANCELLED".equals(ctx.flightStatus()) ? "4" : "3";
+                out.set("citations", citations(articles(allowed, article)));
+                return out;
+            }
+        }
+        if ("sim".equals(scope) && (q.contains("改降") || q.contains("取消") && q.contains("延误"))
+                && (delay || q.contains("改降") && q.contains("延误"))) {
+            var clauses = q.contains("改降") ? articles(allowed,"5") : articles(allowed,"4","3");
+            if (clauses.isEmpty()) return noEvidence();
+            var out = JSON.createObjectNode().put("mode","CITED_EXTRACT")
+                    .put("answer",String.join("\n",clauses.stream().map(PolicyRagRow::body).toList()));
+            out.set("citations",citations(clauses));
+            return out;
+        }
+        if (one && minutes >= p.coverageHours()*60) {
+            var out = JSON.createObjectNode().put("mode","CLARIFICATION")
+                    .put("answer","延误时长已达到或超过保障时长。请核对实际事件时间，计划起飞后"
+                            + p.coverageHours() + "小时的截止时刻不在保障期内，不能仅按延误门槛试算。");
+            out.set("citations", citations(articles(allowed,"6")));
+            return out;
+        }
         List<PolicyRagRow> rows = retrieveScope.apply(mentionsContext && topical ? subject : q, scope);
         if (rows.isEmpty()) return noEvidence();
         boolean grounded = one || topical || (factual && payoutQuestion);
@@ -492,10 +530,19 @@ public class PolicyAnswerService {
         }
     }
 
-    private ObjectNode compareProducts() {
+    private static List<PolicyRagRow> articles(List<PolicyClauseCatalog.ClauseEntry> entries, String... numbers) {
+        var result = new ArrayList<PolicyRagRow>();
+        for (var number : numbers) {
+            entries.stream().filter(e -> "SIM".equals(e.kind()) && e.id().endsWith("-" + number))
+                    .findFirst().ifPresent(e -> result.add(new PolicyRagRow(e,null,null,null)));
+        }
+        return result;
+    }
+
+    private ObjectNode compareProducts(List<PolicyClauseCatalog.ReviewProduct> products) {
         var evidence = new ArrayList<PolicyRagRow>();
         var text = new StringBuilder("按审核条款比较保费和保障期内的到达延误赔付：");
-        for (var product : catalog.review()) {
+        for (var product : products) {
             var rows = catalog.eligible(product, "sim").stream()
                     .map(entry -> new PolicyRagRow(entry, null, null, null)).toList();
             var fee = take(rows, "1");

@@ -9,11 +9,11 @@ type Turn={question:string; steps:string[]; draft:string; reply?:ChatReply; erro
 const turns=ref<Turn[]>([]), input=ref(''), busy=ref(false), phase=ref(''), box=ref<HTMLElement>()
 let previous:string|undefined, controller:AbortController|undefined
 const names:Record<string,string>={
-  calculate_payout:'赔付试算',policy_answer:'条款核验',execute_sql:'资金汇总查询',flight_sql:'航司日汇总查询',
+  claim_record:'本人理赔记录',policy_record:'本人保单记录',calculate_payout:'赔付试算',policy_answer:'条款核验',execute_sql:'只读统计查询',flight_sql:'航司日汇总查询',
   get_on_time_rates:'准点率',get_settlement_ratios:'结算赔付比',get_route_delay_rates:'航线延误率',
   get_delay_causes:'延误归因',get_severe_weather_routes:'天气影响'
 }
-const modes:Record<string,string>={CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充信息'}
+const modes:Record<string,string>={POLICY_RECORD:'保单记录',CITED_EXTRACT:'条款核对',GROUNDED_GENERATION:'模型回答',NO_EVIDENCE:'未匹配',CLARIFICATION:'请补充信息'}
 function bottom(){nextTick(()=>{if(box.value)box.value.scrollTop=box.value.scrollHeight})}
 function reset(){
   controller?.abort(); controller=undefined; previous=undefined; busy.value=false

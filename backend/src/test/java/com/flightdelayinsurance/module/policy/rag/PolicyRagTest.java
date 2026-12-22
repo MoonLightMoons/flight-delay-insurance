@@ -36,6 +36,30 @@ class PolicyRagTest {
     private final PolicyAnswerService service = new PolicyAnswerService(CATALOG, EMPTY, null, null);
 
     @Test
+    void normalizesUnambiguousArrivalDurationsOnly() {
+        assertEquals(120,ArrivalDelay.minutes("到达延误两小时赔吗"));
+        assertEquals(119,ArrivalDelay.minutes("到达延误1小时59分钟赔吗"));
+        assertEquals(90,ArrivalDelay.minutes("到达延误1.5小时赔吗"));
+        for (String q : List.of("起飞延误2小时赔吗","到达延误不到两小时","到达延误-1分钟","到达延误1小时80分钟","到达延误1.5分钟"))
+            assertEquals(-1,ArrivalDelay.minutes(q),q);
+        var search = searchRows(TERMS);
+        assertFalse(service.answer(input(PRODUCT,"到达延误2880分钟赔吗"),search,null).has("trial"));
+        assertEquals(4,service.answer(input(PRODUCT,"轻享版和标准版有什么区别？"),search,null).path("citations").size());
+    }
+
+    @Test
+    void claimAmountUsesActualRecordWithoutModelOrSearch() {
+        for (String q : List.of("我的理赔金额是多少？","我的赔付金额是多少？","为什么没赔？","我的保单为什么被拒赔？")) {
+            var in = input(PRODUCT,q);
+            in.putObject("context").put("source","POLICY").put("flightStatus","ARRIVED");
+            in.putObject("claim").put("claimStatus","REJECTED").put("reasonCode","BELOW_THRESHOLD");
+            var answer = service.answer(in,null,null);
+            assertTrue(answer.path("answer").asText().contains("0.00"),q);
+            assertEquals("STD-1.0-3",answer.at("/citations/0/id").asText());
+        }
+    }
+
+    @Test
     void paidCancellationRequiresMatchingLedgerAndNeverCallsModel() {
         var in = input(PRODUCT, "这张保单已经赔付了吗？");
         in.putObject("context").put("source", "POLICY").put("flightStatus", "CANCELLED");
