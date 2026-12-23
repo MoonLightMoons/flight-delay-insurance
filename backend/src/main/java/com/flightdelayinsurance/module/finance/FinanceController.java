@@ -22,7 +22,9 @@ import static com.flightdelayinsurance.module.system.Actor.*;
 public class FinanceController {
     private final JdbcTemplate db;
     private final ReconciliationMetrics metrics;
-    public FinanceController(JdbcTemplate db,ReconciliationMetrics metrics) {
+    private final CheckpointService checkpoints;
+    public FinanceController(JdbcTemplate db,ReconciliationMetrics metrics,CheckpointService checkpoints) {
+        this.checkpoints=checkpoints;
         this.db=db;
         this.metrics=metrics;
     }
@@ -99,21 +101,46 @@ public class FinanceController {
         return anchor==null?"MISSING":anchor.at().equals(boundary)?"SNAPSHOT":"DERIVED";
     }
     private String money(BigDecimal amount) { return amount==null?null:amount.setScale(2).toPlainString(); }
+    @PostMapping("/finance/checkpoints")
+    @Transactional(propagation=Propagation.NOT_SUPPORTED)
+    public ApiResponse<?> capture(@RequestAttribute Actor actor,@RequestBody CheckpointService.Target target) {
+        actor.allow(ADMIN);
+        return success(Map.of("asOf",checkpoints.capture(target,false)));
+    }
+
+    @GetMapping("/finance/checkpoints")
+    public ApiResponse<?> history(@RequestAttribute Actor actor,CheckpointService.Target target,Page page) {
+        actor.allow(ADMIN);
+        return success(page.query(db,"DATE_FORMAT(as_of,'%Y-%m-%dT%H:%i:%s.%fZ') asOf, "+
+                "CAST(balance_amount AS CHAR) balanceAmount",
+                "FROM account_checkpoint WHERE "+target.column()+"=?","as_of DESC",target.key()));
+    }
+
     @GetMapping("/finance/reconciliation")
     public ApiResponse<?> reconcile(@RequestAttribute Actor actor,Account a) {
         actor.allow(ADMIN);
         a.validate(actor);
-        var result=db.queryForMap("""
+        var target=new CheckpointService.Target(a.walletId(),a.reserveId());
+        // 先建立 ReadView 再取库时钟，避免 SQL 等待期间提交的流水落在读取时刻之后。
+        var balances=db.queryForList("SELECT balance_amount FROM "+target.table()+" WHERE "+a.column()+"=?",
+                BigDecimal.class,a.account());
+        if (balances.isEmpty()) throw missing("账户");
+        Anchor current=new Anchor(db.queryForObject("SELECT UTC_TIMESTAMP(3)",LocalDateTime.class),balances.getFirst());
+        boolean live=a.end().isAfter(current.at());
+        require(!a.start().isAfter(current.at()),"开始时间晚于当前时间");
+        LocalDateTime until=live?current.at().plusNanos(1_000_000):a.end();
+        var totals=db.queryForMap("""
             SELECT COALESCE(SUM(IF(business_type=?,amount,0)),0) income,
                    COALESCE(SUM(IF(business_type<>?,amount,0)),0) expense
             FROM fund_transaction WHERE
-            """+a.column()+"=? AND occurred_at>=? AND occurred_at<?",a.credit(),a.credit(),a.account(),a.start(),a.end());
-        BigDecimal in=(BigDecimal)result.get("income"),out=(BigDecimal)result.get("expense"),net=in.subtract(out);
-        Anchor left=anchor(a,true),right=anchor(a,false);
+            """+a.column()+"=? AND occurred_at>=? AND occurred_at<?",a.credit(),a.credit(),a.account(),a.start(),until);
+        BigDecimal in=(BigDecimal)totals.get("income"),out=(BigDecimal)totals.get("expense"),net=in.subtract(out);
+        var result=new LinkedHashMap<String,Object>();
+        Anchor left=anchor(a,true),right=live?current:anchor(a,false);
         var opening=boundary(a,left,true);
-        var closing=boundary(a,right,false);
+        var closing=live?current.balance():boundary(a,right,false);
         result.put("openingSource",source(left,a.start()));
-        result.put("closingSource",source(right,a.end()));
+        result.put("closingSource",live?"LIVE":source(right,a.end()));
         result.put("openingAnchor",left==null?null:left.at().toInstant(ZoneOffset.UTC));
         result.put("closingAnchor",right==null?null:right.at().toInstant(ZoneOffset.UTC));
         var expected=opening==null?null:opening.add(net);

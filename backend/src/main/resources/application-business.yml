@@ -33,6 +33,7 @@ analytics-agent:
   temperature: ${AGENT_LLM_TEMPERATURE:0}
   roles: ${AGENT_ROLES:ADMIN}
 backend:
+  checkpoints: ${BACKEND_CHECKPOINTS:true}
   compensate: ${BACKEND_COMPENSATE:false}
   heartbeat: ${BACKEND_HEARTBEAT:auto}
   test-database: ${BACKEND_TEST_DB:}

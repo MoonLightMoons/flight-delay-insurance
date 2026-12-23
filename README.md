@@ -172,6 +172,10 @@ $env:DB_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host '数据库
 
 按[投保联调指南](scripts/policy/README.md)准备客户端和运行环境后，在仓库根目录执行 `python scripts/policy/lab.py --check` 只读检查远端航班样本。执行 `python scripts/policy/lab.py` 可启动投保预览后端和前端。条款问答需额外配置检索及模型服务，交互投保写入使用指定隔离库。
 
+### 资金快照
+
+业务后端默认在启动时和每天 UTC 零点检查余额快照。多实例共用数据库时，仅保留一个采集实例，其他实例在环境变量中设置 `BACKEND_CHECKPOINTS=false`。已有账户按实际时间采集。新账户若需在开户事务中立即留档，须在历史迁移结束后由数据库维护者部署[开户触发器](sql/ops/account-opening-checkpoints.sql)。[对账操作与验证](docs/sql-evidence/account-checkpoints.md)
+
 ## 构建与校验
 
 - **后端测试与打包**：在 `backend/` 目录执行 `.\mvnw.cmd test`（快速测试）或 `.\mvnw.cmd clean verify`（交付前完整校验）。
