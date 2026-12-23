@@ -98,6 +98,19 @@ python scripts/backend/start.py --gateway
 
 `GET /api/finance/reconciliation` 接收相同的账户与时间区间。区间按流水入账 UTC 时间计算。实际期末减去期初加净变动即差额。同一只读可重复读事务中，期初取不晚于起点的最近快照，加上从快照到起点的净变动。期末取不早于终点的最近快照，减去从终点到快照的净变动。各段均左闭右开。openingSource 和 closingSource 分别标记精确快照 SNAPSHOT、推算 DERIVED 或缺失 MISSING。openingAnchor 和 closingAnchor 为实际快照 UTC 时间。缺任一侧时差额为 null。推算时差额反映两个快照间的整体偏差，不能据此定位差异发生在所选月份。复核 SQL 见[核对脚本](../../sql/ops/backend-reconcile.sql)。
 
+#### 快照采集与实时核对
+
+当截止时间晚于数据库当前时刻，期末改为同一可重复读事务内读取的账户余额，`closingSource=LIVE`，`closingAnchor` 表示本次读取的 UTC 时间。先读账户建立一致性视图，再读取数据库时钟，按毫秒精度计入截至该时刻已提交的流水。开始时间不能晚于当前。历史区间沿用两侧独立快照，缺期初时依然显示收入、支出和可获取的期末，预计期末与差额留空。
+
+仅保险管理员可调用以下接口。编号用字符串，`reserveId` 和 `walletId` 必须且只能传一个。
+
+- `GET /api/finance/checkpoints?reserveId=1&page=1&pageSize=5` 按时间倒序分页，返回 `asOf` 和 `balanceAmount`。
+- `POST /api/finance/checkpoints` 请求体示例为 `{"walletId":"1"}`，只接收账户标识，响应包含 `asOf`。不允许指定时间或金额。
+
+采集使用独立的读已提交短事务，每次只锁一行账户。结算也先锁账户再写流水。采集取得行锁后才读数据库时钟，确保快照时间严格晚于已入账流水。遇到未来流水或时钟异常则拒绝写入。重复时点沿用原记录，唯一索引作为最终约束。启动和 UTC 零点检查准备金、缺快照的钱包及快照后有流水的钱包。候选查询会扫描钱包编号，按账户索引判断是否需要写入。多个实例只启用一个采集任务。任务失败会记日志，后续采集使用实际时间，不回填停机期间的零点。
+
+仓库未提供在线开户入口。通过 SQL 创建账户时需要[开户触发器](../../sql/ops/account-opening-checkpoints.sql)才能在同一事务中自动记录初始余额。迁移已有历史账户时先导入原始快照，再部署触发器，避免把迁移时刻误当开户时刻。应用账号无需 DDL 权限。参见[实测记录](../sql-evidence/account-checkpoints.md)。
+
 ## 4. 统计与 AI 工具交接
 
 旅客及其他已登录用户可查指定起降机场的 `GET /api/analytics/route-risk`。其余统计、工具调用须保险管理权限。所有历史查询固定读从库。读不到有效水位或主从延迟超过 60 秒返回 503。工具端点只接受白名单参数，单批最多三次调用，每条 SQL 上限 5 秒，每次至多 100 行，连接池上限 2。
